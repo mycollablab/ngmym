@@ -1111,3 +1111,96 @@ func TestStaticHost(t *testing.T) {
 	}
 	_ = strict
 }
+
+// The admin interface answers private networks and this machine only, unless
+// opened: nginx refuses everyone else before ngmym sees the request.
+func TestAdminSiteAccess(t *testing.T) {
+	// An address of this machine that is not loopback, to arrive "from the network".
+	var lan net.IP
+	addrs, _ := net.InterfaceAddrs()
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil && !n.IP.IsLoopback() && !n.IP.IsLinkLocalUnicast() {
+			lan = n.IP
+			break
+		}
+	}
+	if lan == nil {
+		t.Skip("this machine has no address besides loopback")
+	}
+	e := newEnv(t)
+	ctx := context.Background()
+	adminPort := freePort(t)
+	if _, err := selfsigned.Ensure(e.p.AdminCertDir(), "ngmym.example.com", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SetAdminSite(ctx, store.AdminSite{FQDN: "ngmym.example.com", Port: adminPort}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.EnsureAdminAccess(ctx); err != nil {
+		t.Fatal(err)
+	}
+	status := func(addr net.IP, path string) int {
+		t.Helper()
+		client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true,
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+		resp, err := client.Get(fmt.Sprintf("https://%s%s", net.JoinHostPort(addr.String(), strconv.Itoa(adminPort)), path))
+		if err != nil {
+			t.Fatalf("GET %s via %s: %v", path, addr, err)
+		}
+		defer resp.Body.Close()
+		io.Copy(io.Discard, resp.Body)
+		return resp.StatusCode
+	}
+	// want waits for nginx's new workers to answer with the expected status.
+	want := func(what string, addr net.IP, path string, code int) {
+		t.Helper()
+		var got int
+		for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+			if got = status(addr, path); got == code || time.Now().After(deadline) {
+				break
+			}
+		}
+		if got != code {
+			t.Errorf("%s: GET %s via %s = %d, want %d", what, path, addr, got, code)
+		}
+	}
+	loopback := net.ParseIP("127.0.0.1")
+	a, _ := e.st.AdminSite(ctx)
+	lists, _ := e.st.ListAccessLists(ctx)
+	private := store.Allowed(store.AdminRules(a, lists), lan)
+
+	// The default: private networks.
+	if res := e.apply(); !res.OK() {
+		t.Fatalf("apply: %+v", res)
+	}
+	want("default, from this machine", loopback, "/hosts", 200)
+	if private {
+		want("default, from a private address", lan, "/hosts", 200)
+	} else {
+		want("default, from a public address", lan, "/hosts", 403)
+	}
+
+	// A list that does not include the network address: refused there, and
+	// still answered on the machine itself. Cluster messages get through:
+	// they are authenticated by the cluster's key instead.
+	elsewhere, err := e.st.SaveAccessList(ctx, store.AccessList{Name: "Elsewhere", Rules: []store.AccessRule{{Action: "allow", CIDR: "203.0.113.0/24"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.AccessListID, a.AccessListName = &elsewhere.ID, elsewhere.Name
+	e.st.SetAdminSite(ctx, a)
+	if res := e.apply(); !res.OK() {
+		t.Fatalf("apply with a list: %+v", res)
+	}
+	want("restricted, from the network", lan, "/hosts", 403)
+	want("restricted, from this machine", loopback, "/hosts", 200)
+	want("restricted, cluster messages", lan, "/cluster/v1/rpc", 200)
+
+	// Opened on purpose.
+	a.Open, a.AccessListID, a.AccessListName = true, nil, ""
+	e.st.SetAdminSite(ctx, a)
+	if res := e.apply(); !res.OK() {
+		t.Fatalf("apply open: %+v", res)
+	}
+	want("open, from the network", lan, "/hosts", 200)
+}

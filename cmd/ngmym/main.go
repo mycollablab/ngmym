@@ -39,6 +39,7 @@ commands:
   uninstall    reverse install (as root)
   doctor       check the installation
   user add     create a user
+  admin-access say who may reach the admin interface: private networks, or anyone
   import npm   copy hosts, access lists and certificates from Nginx Proxy Manager
   backup       list configuration backups, or restore one (ngmym must be stopped)
   migrate      apply database migrations and exit
@@ -71,6 +72,8 @@ func main() {
 		} else {
 			err = userAdd(ctx, args[1:])
 		}
+	case "admin-access":
+		err = adminAccess(ctx, args)
 	case "import":
 		if len(args) == 0 || args[0] != "npm" {
 			err = usageError("usage: ngmym import npm --db /path/to/database.sqlite [--letsencrypt-dir DIR] [--custom-ssl-dir DIR] [--dry-run]")
@@ -161,6 +164,7 @@ func runInstall(ctx context.Context, args []string) error {
 	fs.StringVar(&o.RunAs, "run-as", "ngmym", "ngmym (dedicated user with a sudo rule for nginx) or root")
 	fs.StringVar(&o.FQDN, "fqdn", "", "name of the admin interface (asked when not given; an IP address works too)")
 	fs.IntVar(&o.Port, "port", 0, "HTTPS port of the admin interface (default 443)")
+	fs.StringVar(&o.AdminAccess, "admin-access", "", "private or open: who may reach the admin interface (default private: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 and this server)")
 	fs.StringVar(&o.Analytics, "analytics", "", "yes or no: record traffic analytics (asked when not given; always off on a CPU without AVX)")
 	fs.StringVar(&o.AdminEmail, "admin-email", "", "email of the administrator account (asked when not given)")
 	fs.BoolVar(&o.ACMEDefaultServer, "acme-default-server", false, "let ngmym own the port 80 default_server")
@@ -512,4 +516,68 @@ func matchOwnerOf(ref, path string) {
 			os.Chown(path, int(st.Uid), int(st.Gid))
 		}
 	}
+}
+
+// adminAccess sets who may reach the admin interface, from the server
+// itself. It is the way back in for someone who locked themselves out, and
+// the way to open the interface on purpose.
+func adminAccess(ctx context.Context, args []string) error {
+	const use = "usage: ngmym admin-access private|open\n\n" +
+		"  private   only private networks (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7)\n" +
+		"            and this server itself; this resets the \"Private networks\" access list too\n" +
+		"  open      any address"
+	var mode string
+	rest := args
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		mode, rest = args[0], args[1:]
+	}
+	cfg, err := loadConfig("ngmym admin-access", rest, func(*flag.FlagSet) {})
+	if err != nil {
+		return err
+	}
+	if mode != "private" && mode != "open" {
+		return usageError(use)
+	}
+	st, err := store.Open(ctx, cfg.SQLitePath())
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	site, ok := st.AdminSite(ctx)
+	if !ok {
+		return errors.New("the admin interface is not set up yet; run ngmym install first")
+	}
+	if mode == "open" {
+		site.AccessListID, site.Open = nil, true
+	} else {
+		id, err := st.EnsurePrivateList(ctx)
+		if err != nil {
+			return err
+		}
+		// Someone may have edited the list into the thing that locked them
+		// out: put its rules back.
+		lists, err := st.ListAccessLists(ctx)
+		if err != nil {
+			return err
+		}
+		for _, l := range lists {
+			if l.ID == id {
+				l.Rules = append([]store.AccessRule(nil), store.PrivateNetworks...)
+				if _, err := st.SaveAccessList(ctx, l); err != nil {
+					return err
+				}
+			}
+		}
+		site.AccessListID, site.Open = &id, false
+	}
+	if err := st.SetAdminSite(ctx, site); err != nil {
+		return err
+	}
+	if mode == "open" {
+		fmt.Println("The admin interface will accept any address.")
+	} else {
+		fmt.Println("The admin interface will accept private networks and this server only.")
+	}
+	fmt.Println("Restart ngmym for nginx to take the change: sudo systemctl restart ngmym")
+	return nil
 }

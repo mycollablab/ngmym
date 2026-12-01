@@ -30,6 +30,7 @@ type client struct {
 	http  *http.Client
 	token string
 	csrf  bool
+	ip    string // sent as X-Real-IP, which counts only behind nginx
 }
 
 // do sends a request and decodes the JSON response into out (if not nil).
@@ -46,6 +47,9 @@ func (c *client) do(method, path string, body, out any) int {
 	}
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	if c.ip != "" {
+		req.Header.Set("X-Real-IP", c.ip)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {

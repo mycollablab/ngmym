@@ -556,8 +556,14 @@ func (n *Node) importBundle(ctx context.Context, b bundle) error {
 			return fmt.Errorf("unexpected file %q", name)
 		}
 	}
+	guard, guarded := n.opt.Store.AdminAccessList(ctx)
 	if err := n.opt.Store.ImportShared(ctx, sh); err != nil {
 		return err
+	}
+	// The admin interface is this node's own setting, pointing at a shared
+	// access list: make it follow the list it meant.
+	if err := n.opt.Store.ReconcileAdminAccess(ctx, guard, guarded); err != nil {
+		n.opt.Log.Error("admin interface access list after a cluster update", "err", err)
 	}
 	if n.opt.ConfDir != "" {
 		if err := n.writeCertFiles(b.Files); err != nil {

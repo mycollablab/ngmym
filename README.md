@@ -152,6 +152,8 @@ It then:
   supports it, otherwise a marked block in `nginx.conf`, backed up first);
 - publishes the admin interface through nginx over HTTPS only, with a
   self-signed certificate made for the name you gave;
+- limits the admin interface to private networks and the server itself
+  (see [Security notes](#security-notes)); `--admin-access open` skips that;
 - installs and starts a systemd service;
 - proves the whole path works: it fetches the admin interface over HTTPS and
   sends a test request through nginx that must show up in analytics.
@@ -483,6 +485,27 @@ and `POST /api/v1/proxy-hosts/{id}/purge-cache`.
 
 ## Security notes
 
+- The admin interface answers private networks only, unless you decide
+  otherwise: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 and fc00::/7, plus
+  the server itself. nginx refuses every other address with 403 before
+  ngmym sees the request. The rule is an ordinary access list, "Private
+  networks", that ngmym creates; it can also be put on proxy hosts that
+  should stay internal. Under Settings, "Reachable from" selects another
+  access list (only its address rules count, not its logins) or any address.
+  A change that would shut out the address you are connected from is
+  refused. If you are locked out anyway, or want to decide from the shell:
+
+  ```sh
+  sudo ngmym admin-access private   # private networks; also resets that list
+  sudo ngmym admin-access open      # any address
+  sudo systemctl restart ngmym
+  ```
+
+  The installer takes `--admin-access private|open`. Messages between the
+  nodes of a cluster are not subject to the rule: they are authenticated and
+  encrypted with the cluster's key. Behind another proxy or a NAT that hides
+  the visitor's address, nginx sees the proxy's address, and that is what
+  the rule judges.
 - nginx reaches the admin interface through a unix socket that only nginx's
   workers can open, so no other local account can stand in for ngmym. The
   visitor's address (for login limits) is only believed on that socket.

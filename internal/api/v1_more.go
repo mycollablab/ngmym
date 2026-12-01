@@ -169,6 +169,8 @@ func (s *server) moreFail(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, "a new user needs a password")
 	case errors.Is(err, errCertOutOfScope):
 		writeError(w, http.StatusForbidden, errCertScope)
+	case errors.As(err, new(errAdminList)):
+		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, errAdminOnly):
 		writeError(w, http.StatusForbidden, errAdminConfig)
 	case errors.Is(err, errStreamsOff):
@@ -179,6 +181,11 @@ func (s *server) moreFail(w http.ResponseWriter, err error) {
 }
 
 var errCertOutOfScope = errors.New(errCertScope)
+
+// errAdminList refuses a change to the access list that guards the admin interface.
+type errAdminList string
+
+func (e errAdminList) Error() string { return string(e) }
 
 var errAdminOnly = errors.New("administrator access required")
 
@@ -290,6 +297,19 @@ func (s *server) registerMore() {
 			if err := validate.AccessList(in); err != nil {
 				return *in, 0, err
 			}
+			// The list that guards the admin interface cannot be changed
+			// into one that shuts out whoever is changing it, or emptied.
+			if id != 0 && s.adminUses(r.Context(), id) {
+				if len(in.Rules) == 0 {
+					return *in, 0, errAdminList("the admin interface is restricted by this list's address rules; it needs at least one")
+				}
+				a, _ := s.Store.AdminSite(r.Context())
+				as := *in
+				as.ID = id
+				if msg := lockedOut(r, store.AdminRules(a, []store.AccessList{as})); msg != "" {
+					return *in, 0, errAdminList(msg)
+				}
+			}
 			for i := range in.Users {
 				u := &in.Users[i]
 				if u.Password == "" {
@@ -302,13 +322,21 @@ func (s *server) registerMore() {
 				u.PasswordCrypt, u.Password = hash, ""
 			}
 			out, err := s.Store.SaveAccessList(r.Context(), *in)
+			if err == nil {
+				s.Store.EnsureAdminAccess(r.Context()) // a renamed list keeps guarding the admin interface
+			}
 			// Never echo passwords or hashes.
 			for i := range out.Users {
 				out.Users[i].Password = ""
 			}
 			return out, out.ID, err
 		},
-		func(r *http.Request, id int64) error { return s.Store.DeleteAccessList(r.Context(), id) },
+		func(r *http.Request, id int64) error {
+			if s.adminUses(r.Context(), id) {
+				return errAdminList("the admin interface is restricted by this list; choose another one for it under Settings first")
+			}
+			return s.Store.DeleteAccessList(r.Context(), id)
+		},
 		func() store.AccessList { return store.AccessList{} })
 
 	// ---- custom error pages, keyed by status code ----

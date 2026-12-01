@@ -509,6 +509,14 @@ type AdminSite struct {
 	FQDN          string `json:"fqdn"` // a host name, or an IP address where there is no name
 	Port          int    `json:"port"`
 	CertificateID *int64 `json:"certificate_id"` // nil: the self-signed certificate
+	// Who may reach it: the address rules of this access list. nil means
+	// the default, the "Private networks" list. Open lifts the restriction.
+	AccessListID *int64 `json:"access_list_id"`
+	Open         bool   `json:"open"`
+	// The name of that list, kept so that the choice survives the access
+	// lists being replaced by those of a cluster, where the same id can
+	// belong to another list.
+	AccessListName string `json:"access_list_name,omitempty"`
 }
 
 const adminSiteKey = "admin.site"
