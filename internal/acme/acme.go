@@ -86,6 +86,7 @@ type Options struct {
 }
 
 type Manager struct {
+	dns     dnsReach
 	Plugins *Registry
 
 	st      *store.Store
@@ -626,7 +627,16 @@ func (m *Manager) issue(ctx context.Context, c store.Certificate) error {
 	case "dns-01":
 		var provider challenge.Provider
 		if provider, err = m.dnsProvider(ctx, c); err == nil {
-			err = client.Challenge.SetDNS01Provider(provider, m.opt.DNSOptions...)
+			opts := m.opt.DNSOptions
+			if opts == nil {
+				if direct, why := m.dns.directDNS(time.Now()); !direct {
+					// The record cannot be checked from here: wait, then
+					// let the certificate authority judge.
+					m.log.Warn("not checking the DNS challenge record from this server before validation", "reason", why, "wait", blindWait, "certificate", c.ID)
+					opts = []dns01.ChallengeOption{dns01.PropagationWait(blindWait, true)}
+				}
+			}
+			err = client.Challenge.SetDNS01Provider(provider, opts...)
 		}
 	default:
 		err = fmt.Errorf("unknown challenge %q", c.Challenge)
@@ -657,6 +667,8 @@ func (m *Manager) issue(ctx context.Context, c store.Certificate) error {
 		res = o.res
 	case <-ctx.Done():
 		return ctx.Err()
+	case <-time.After(issueDeadline):
+		return fmt.Errorf("no result from the certificate authority after %s; given up, to be tried again", issueDeadline)
 	}
 	chain, err := certcrypto.ParsePEMBundle(res.Certificate)
 	if err != nil || len(chain) == 0 {
