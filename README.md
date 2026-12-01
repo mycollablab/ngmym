@@ -4,7 +4,7 @@
 [![security](https://github.com/mycollablab/ngmym/actions/workflows/security.yml/badge.svg)](https://github.com/mycollablab/ngmym/actions/workflows/security.yml)
 [![licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
 
-*Pronounced "nee-mim". The letters come from "NGinx Monitor y Manager".*
+*/ˈŋiː.mɪm/ The letters come from "NGinx Monitor y Manager".*
 
 ngmym manages an nginx reverse proxy and shows what its traffic looks like. It is
 one binary with a web interface: you add a domain, point it at a backend, and
