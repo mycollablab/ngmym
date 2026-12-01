@@ -95,6 +95,16 @@ func main() {
 	default:
 		err = usageError(fmt.Sprintf("unknown command %q\n\n%s", cmd, usage))
 	}
+	// Ctrl+C during the installer's questions or its work: say so plainly
+	// and exit the way an interrupted command does.
+	if errors.Is(err, install.ErrCancelled) {
+		msg := "Cancelled. Nothing was changed."
+		if err.Error() != install.ErrCancelled.Error() {
+			msg = "Cancelled: " + strings.TrimPrefix(err.Error(), install.ErrCancelled.Error()+" ")
+		}
+		fmt.Fprintln(os.Stderr, "\n"+msg)
+		os.Exit(130)
+	}
 	var ue usageError
 	switch {
 	case err == nil, errors.Is(err, flag.ErrHelp):
@@ -259,7 +269,19 @@ func userAdd(ctx context.Context, args []string) error {
 		return usageError("give the user at least one role, or --admin")
 	}
 	fmt.Fprint(os.Stderr, "Password (at least 10 characters, read from standard input): ")
-	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	// Waiting for input must not swallow Ctrl+C.
+	typed := make(chan string, 1)
+	go func() {
+		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		typed <- line
+	}()
+	var line string
+	select {
+	case line = <-typed:
+	case <-ctx.Done():
+		fmt.Fprintln(os.Stderr, "\nCancelled. No user was added.")
+		os.Exit(130)
+	}
 	password := strings.TrimRight(line, "\r\n")
 	if err := validate.Password(password); err != nil {
 		return err

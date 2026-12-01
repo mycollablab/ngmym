@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"text/template"
+	"time"
 
 	"github.com/mycollablab/ngmym/internal/nginx/conftok"
 )
@@ -505,5 +506,46 @@ func TestPrecheck(t *testing.T) {
 	w = &world{nginx: true, dynamic: true, pm: apt}
 	if err, out = run(w, "", Options{DryRun: true, InstallMissing: true}); err != nil || len(w.installed) != 0 || !strings.Contains(out, "would have to be installed first") {
 		t.Fatalf("dry run: %v, installed %v\n%s", err, w.installed, out)
+	}
+}
+
+// Ctrl+C while the wizard waits for an answer ends it, at any question.
+func TestWizardCanBeInterrupted(t *testing.T) {
+	for name, typed := range map[string]string{
+		"at the first question":     "",
+		"at the analytics question": "ngmymym.example.com\n\n",
+		"at the email":              "ngmymym.example.com\n\nyes\n",
+		"at the password":           "ngmymym.example.com\n\nyes\nadmin@example.com\n",
+	} {
+		// Input that never ends: after what was "typed", the read blocks, as
+		// it does on a terminal nobody is typing at.
+		pr, pw := io.Pipe()
+		t.Cleanup(func() { pw.Close() })
+		go pw.Write([]byte(typed))
+		ctx, cancel := context.WithCancel(context.Background())
+		real := configPath
+		configPath = filepath.Join(t.TempDir(), "ngmym.yaml")
+		var out strings.Builder
+		in := &installer{ctx: ctx, opt: Options{In: pr, Out: &out, DataDir: t.TempDir(), Listen: "127.0.0.1:8181"},
+			f: Facts{ListenPorts: map[int]bool{80: true, 443: true}, DefaultServers: map[int]string{}}}
+		in.reader = newReader(in.opt)
+		done := make(chan error, 1)
+		go func() { done <- in.wizard() }()
+		time.Sleep(150 * time.Millisecond) // let it reach the question it will block on
+		select {
+		case err := <-done:
+			t.Fatalf("%s: the wizard returned before it was interrupted: %v", name, err)
+		default:
+		}
+		cancel()
+		select {
+		case err := <-done:
+			if !errors.Is(err, ErrCancelled) {
+				t.Errorf("%s: %v, want ErrCancelled", name, err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Errorf("%s: the wizard ignored the interruption", name)
+		}
+		configPath = real
 	}
 }

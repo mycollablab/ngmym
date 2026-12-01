@@ -38,7 +38,10 @@ func (in *installer) ask(question, def string) (string, error) {
 	} else {
 		fmt.Fprintf(in.opt.Out, "%s: ", question)
 	}
-	line, err := in.reader.ReadString('\n')
+	line, err := in.readLine()
+	if errors.Is(err, ErrCancelled) {
+		return "", err
+	}
 	if err != nil && line == "" {
 		return "", errors.New("no answer (input ended); run with --yes and flags to install without questions")
 	}
@@ -52,11 +55,25 @@ func (in *installer) ask(question, def string) (string, error) {
 func (in *installer) askSecret(question string) (string, error) {
 	fmt.Fprintf(in.opt.Out, "%s: ", question)
 	if f, ok := in.opt.In.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
-		b, err := term.ReadPassword(int(f.Fd()))
+		// The terminal stops echoing while the password is typed. If the
+		// wait is interrupted, it must be put back, or the shell that
+		// follows shows nothing of what is typed.
+		fd := int(f.Fd())
+		saved, _ := term.GetState(fd)
+		secret, err := in.await(func() (string, error) {
+			b, err := term.ReadPassword(fd)
+			return string(b), err
+		})
+		if errors.Is(err, ErrCancelled) && saved != nil {
+			term.Restore(fd, saved)
+		}
 		fmt.Fprintln(in.opt.Out)
-		return string(b), err
+		return secret, err
 	}
-	line, err := in.reader.ReadString('\n')
+	line, err := in.readLine()
+	if errors.Is(err, ErrCancelled) {
+		return "", err
+	}
 	if err != nil && line == "" {
 		return "", errors.New("no answer (input ended)")
 	}
@@ -407,4 +424,34 @@ func (in *installer) askAnalytics() error {
 		}
 		in.say("  Please answer yes or no.\n")
 	}
+}
+
+// ErrCancelled is returned when the installation is interrupted (Ctrl+C)
+// while it waits for an answer.
+var ErrCancelled = errors.New("cancelled")
+
+// await runs a read that blocks on the terminal, and gives up when the
+// installation is interrupted. A read from a terminal cannot be woken, so it
+// is left behind in its goroutine; the program is about to end anyway.
+func (in *installer) await(read func() (string, error)) (string, error) {
+	type result struct {
+		s   string
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		s, err := read()
+		done <- result{s, err}
+	}()
+	select {
+	case r := <-done:
+		return r.s, r.err
+	case <-in.ctx.Done():
+		return "", ErrCancelled
+	}
+}
+
+// readLine reads one line of input, or returns ErrCancelled on Ctrl+C.
+func (in *installer) readLine() (string, error) {
+	return in.await(func() (string, error) { return in.reader.ReadString('\n') })
 }

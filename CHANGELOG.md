@@ -5,7 +5,11 @@ binaries are attached to each release.
 
 ## Unreleased
 
-Nothing yet.
+- The installer responds to Ctrl+C. At any question it stops at once and
+  changes nothing; during the installation it rolls back what it had done.
+  Before, Ctrl+C at a question was ignored.
+- Updated a certificate library (`go-jose`) with fixes for three denial of
+  service problems.
 
 ## v0.1.0
 
