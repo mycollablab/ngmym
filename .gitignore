@@ -1,0 +1,15 @@
+bin/
+*.duckdb
+*.duckdb.wal
+web/node_modules/
+web/dist/*
+!web/dist/.gitkeep
+
+# local data and editor files
+*.db
+*.db-shm
+*.db-wal
+master.key
+.DS_Store
+.idea/
+.vscode/

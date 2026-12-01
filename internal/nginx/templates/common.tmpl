@@ -1,0 +1,34 @@
+{{- /* Blocks shared by redirection and 404 hosts. */ -}}
+
+{{- define "listen" -}}
+    listen {{.P.HTTPPort}};
+{{- if .P.IPv6}}
+    listen [::]:{{.P.HTTPPort}};
+{{- end}}
+{{- if .TLS}}
+    listen {{.P.HTTPSPort}} ssl{{if and .HTTP2 (not .P.HTTP2Directive)}} http2{{end}};
+{{- if .P.IPv6}}
+    listen [::]:{{.P.HTTPSPort}} ssl{{if and .HTTP2 (not .P.HTTP2Directive)}} http2{{end}};
+{{- end}}
+{{- if and .HTTP2 .P.HTTP2Directive}}
+    http2 on;
+{{- end}}
+    ssl_certificate     {{.CertDir}}/fullchain.pem;
+    ssl_certificate_key {{.CertDir}}/privkey.pem;
+    ssl_protocols {{.Protocols}};
+    ssl_session_cache shared:ngmym_ssl:10m;
+    ssl_session_timeout 1d;
+    ssl_session_tickets off;
+{{- end}}
+{{- if .HideVersion}}
+    server_tokens off;
+{{- end}}
+{{- end -}}
+
+{{- define "acme" -}}
+    location ^~ /.well-known/acme-challenge/ {
+        auth_basic off;
+        allow all;
+        proxy_pass http://unix:{{.P.RunDir}}/acme.sock;
+    }
+{{- end -}}

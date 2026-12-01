@@ -1,0 +1,13 @@
+# Managed by ngmym. Lets ngmym confirm which generation nginx actually loaded.
+server {
+    listen {{.ProbeAddr}};
+    server_name _;
+    access_log off;
+    location = /__ngmym/generation { default_type text/plain; return 200 "{{.Generation}}"; }
+    location = /__ngmym/status     { stub_status; }
+    location = /__ngmym/logtest {
+        set $ngmym_host_id 0;
+        access_log {{.Syslog}};
+        return 204;
+    }
+}

@@ -1,0 +1,36 @@
+name: ci
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm] # the full build uses CGO: one native runner per architecture
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      # Many tests drive a real nginx, and the certificate tests use Let's
+      # Encrypt's test server. Without these they would skip themselves.
+      - run: sudo apt-get update && sudo apt-get install -y nginx libnginx-mod-stream
+      - run: go install github.com/letsencrypt/pebble/v2/cmd/pebble@latest github.com/letsencrypt/pebble/v2/cmd/pebble-challtestsrv@latest
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: make build
+      - run: ./bin/ngmym version
+      - run: make race
+      # The build without the analytics database.
+      - run: CGO_ENABLED=0 go vet -tags lite ./...
+      - run: make lite
+      - run: ./bin/ngmym-lite version
+      - run: CGO_ENABLED=0 go test -tags lite ./...

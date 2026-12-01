@@ -1,0 +1,400 @@
+<script lang="ts">
+  import { get, post, put, del, errorText, type User } from '../lib/api';
+  import { auth, toast, features, cluster } from '../lib/state.svelte';
+  import { dateTime, date } from '../lib/format';
+  import Modal from '../components/Modal.svelte';
+
+  interface Token { id: number; name: string; scopes: string; last_used_at: number | null; expires_at: number | null; created_at: number }
+
+  const admin = $derived(!!auth.user?.is_admin);
+  let error = $state('');
+
+  // ---- analytics retention ----
+  let retention = $state(72);
+  let savingRetention = $state(false);
+  get<{ analytics_retention_hours: number }>('/api/v1/settings').then((s) => (retention = s.analytics_retention_hours)).catch((e) => (error = errorText(e)));
+
+  async function saveRetention(e: SubmitEvent) {
+    e.preventDefault();
+    savingRetention = true;
+    try {
+      await put('/api/v1/settings', { analytics_retention_hours: retention });
+      toast('Retention saved. Older data is removed within 10 minutes.');
+    } catch (err) {
+      toast(errorText(err), 'error');
+    } finally {
+      savingRetention = false;
+    }
+  }
+
+  // ---- password ----
+  let pw = $state({ current_password: '', new_password: '' });
+  async function changePassword(e: SubmitEvent) {
+    e.preventDefault();
+    try {
+      await post('/api/v1/auth/password', pw);
+      pw = { current_password: '', new_password: '' };
+      toast('Password changed. Other sessions were signed out.');
+    } catch (err) {
+      toast(errorText(err), 'error');
+    }
+  }
+
+  // ---- API tokens ----
+  let tokens = $state<Token[]>([]);
+  let tokenForm = $state({ name: '', scopes: 'read', expires_in_days: 0 });
+  let newToken = $state('');
+  const loadTokens = () => get<Token[]>('/api/v1/tokens').then((t) => (tokens = t)).catch(() => {});
+  loadTokens();
+
+  async function createToken(e: SubmitEvent) {
+    e.preventDefault();
+    try {
+      const res = await post<{ token: string }>('/api/v1/tokens', tokenForm);
+      newToken = res.token;
+      tokenForm = { name: '', scopes: 'read', expires_in_days: 0 };
+      loadTokens();
+    } catch (err) {
+      toast(errorText(err), 'error');
+    }
+  }
+
+  async function removeToken(t: Token) {
+    if (!confirm(`Revoke the token "${t.name}"? Anything using it stops working.`)) return;
+    try {
+      await del(`/api/v1/tokens/${t.id}`);
+      toast('Token revoked.');
+    } catch (err) {
+      toast(errorText(err), 'error');
+    }
+    loadTokens();
+  }
+
+  // ---- users (administrators) ----
+  let users = $state<User[]>([]);
+  let addingUser = $state(false);
+  const blankUser = () => ({ id: 0, email: '', name: '', password: '', disabled: false, is_admin: false, config_read: true, config_write: false, analytics: true, everywhere: true, domains: '' });
+  let userForm = $state(blankUser());
+
+  // The form's checkboxes and text, as the API's roles and scope.
+  function accessOf(f: typeof userForm) {
+    const roles = [f.config_write ? 'config_write' : f.config_read ? 'config_read' : '', f.analytics ? 'analytics' : ''].filter(Boolean);
+    const scope = f.everywhere ? ['*'] : f.domains.split(/[\s,]+/).filter(Boolean);
+    return { is_admin: f.is_admin, roles, scope };
+  }
+  // Editing an account can also turn it off or give it a new password.
+  function changesOf(f: typeof userForm) {
+    return { ...accessOf(f), disabled: f.disabled, ...(f.password ? { password: f.password } : {}) };
+  }
+  function editUser(u: User) {
+    userForm = { id: u.id, email: u.email, name: u.name, password: '', disabled: u.disabled, is_admin: u.is_admin,
+      config_read: u.roles.includes('config_read') || u.roles.includes('config_write'), config_write: u.roles.includes('config_write'),
+      analytics: u.roles.includes('analytics'), everywhere: u.scope.includes('*'), domains: u.scope.filter((d) => d !== '*').join('\n') };
+    userError = '';
+    addingUser = true;
+  }
+  const roleText = (u: User) => u.is_admin ? 'Administrator'
+    : [u.roles.includes('config_write') ? 'Change configuration' : u.roles.includes('config_read') ? 'View configuration' : '', u.roles.includes('analytics') ? 'Analytics' : ''].filter(Boolean).join(', ') || 'No access';
+  const scopeText = (u: User) => (u.is_admin || u.scope.includes('*') ? 'Everything' : u.scope.join(', '));
+  let userError = $state('');
+  const loadUsers = () => get<User[]>('/api/v1/users').then((u) => (users = u)).catch(() => {});
+  $effect(() => {
+    if (admin) loadUsers();
+  });
+
+  // ---- how the admin interface itself is published ----
+  interface AdminSite { published: boolean; fqdn: string; port: number; certificate_id: number | null; url?: string;
+    self_signed_fingerprint?: string; self_signed_expires?: number; apply?: { status: string; error?: string } | null }
+  interface CertOption { id: number; name: string; status: string; domains: string[] }
+  let site = $state<AdminSite | null>(null);
+  let siteCerts = $state<CertOption[]>([]);
+  let siteError = $state('');
+  let siteSaving = $state(false);
+  async function loadSite() {
+    try {
+      [site, siteCerts] = await Promise.all([get<AdminSite>('/api/v1/admin-site'), get<CertOption[]>('/api/v1/certificates')]);
+    } catch {
+      /* the section stays hidden */
+    }
+  }
+  loadSite();
+
+  async function saveSite(e: SubmitEvent) {
+    e.preventDefault();
+    if (!site) return;
+    const moving = site.url && !location.href.startsWith(`https://${site.fqdn}${site.port === 443 ? '' : ':' + site.port}/`);
+    siteSaving = true;
+    siteError = '';
+    try {
+      const res = await put<AdminSite>('/api/v1/admin-site', { fqdn: site.fqdn, port: Number(site.port), certificate_id: site.certificate_id || null });
+      if (res.apply && res.apply.status !== 'applied' && res.apply.status !== 'unchanged') {
+        siteError = `Saved, but not live: ${res.apply.error ?? res.apply.status}`;
+      } else {
+        toast(moving ? `Saved. The admin interface is now at ${res.url}` : 'Saved.');
+      }
+      site = { ...res, apply: null };
+    } catch (err) {
+      siteError = errorText(err);
+    } finally {
+      siteSaving = false;
+    }
+  }
+
+  // ---- audit log (administrators) ----
+  interface AuditEntry { id: number; user: string; action: string; object_type: string; object_id: number; created_at: number }
+  let audit = $state<AuditEntry[]>([]);
+  let auditMore = $state(false);
+  async function loadAudit(more = false) {
+    try {
+      const page = await get<AuditEntry[]>(`/api/v1/audit${more && audit.length ? `?before=${audit[audit.length - 1].id}` : ''}`);
+      audit = more ? [...audit, ...page] : page;
+      auditMore = page.length === 100;
+    } catch {
+      /* the section stays empty */
+    }
+  }
+  $effect(() => {
+    if (admin) loadAudit();
+  });
+  const what = (e: AuditEntry) => e.object_type.replaceAll('_', ' ') + (e.object_id ? ` ${e.object_id}` : '');
+
+  async function createUser(e: SubmitEvent) {
+    e.preventDefault();
+    userError = '';
+    try {
+      if (userForm.id) {
+        await put(`/api/v1/users/${userForm.id}`, changesOf(userForm));
+      } else {
+        await post('/api/v1/users', { email: userForm.email, name: userForm.name, password: userForm.password, ...accessOf(userForm) });
+      }
+      addingUser = false;
+      toast(userForm.id ? 'Access updated.' : 'User created.');
+      loadUsers();
+    } catch (err) {
+      userError = errorText(err);
+    }
+  }
+
+  async function removeUser(u: User) {
+    if (!confirm(`Delete the user ${u.email}? Their sessions and API tokens end immediately.`)) return;
+    try {
+      await del(`/api/v1/users/${u.id}`);
+      toast('User deleted.');
+    } catch (err) {
+      toast(errorText(err), 'error');
+    }
+    loadUsers();
+  }
+</script>
+
+<h1>Settings</h1>
+{#if error}<div class="notice error" role="alert">{error}</div>{/if}
+
+<div class="grid2">
+  <section class="card">
+    <header><h2>Analytics retention</h2></header>
+    {#if !features.analytics}
+      <div class="notice" role="status" style="margin-bottom:12px">
+        This server records no analytics: {features.analyticsOffReason || 'analytics are off'}.
+        {#if cluster.status.enabled}The setting below applies to the cluster's other nodes.{/if}
+      </div>
+    {/if}
+    <form class="stack" onsubmit={saveRetention} hidden={!features.analytics && !cluster.status.enabled}>
+      <label class="field">Keep request data for (hours)
+        <input type="number" bind:value={retention} min="1" max="8760" required disabled={!admin} style="max-width:160px" />
+        <small>{(retention / 24).toFixed(retention % 24 ? 1 : 0)} days. Older requests are deleted and cannot be recovered.</small>
+      </label>
+      {#if admin}<div><button class="primary" disabled={savingRetention}>Save</button></div>{/if}
+    </form>
+  </section>
+
+  <section class="card">
+    <header><h2>Your password</h2></header>
+    <form class="stack" onsubmit={changePassword}>
+      <label class="field">Current password
+        <input type="password" bind:value={pw.current_password} required autocomplete="current-password" />
+      </label>
+      <label class="field">New password
+        <input type="password" bind:value={pw.new_password} required minlength="10" autocomplete="new-password" />
+        <small>At least 10 characters.</small>
+      </label>
+      <div><button>Change password</button></div>
+    </form>
+  </section>
+</div>
+
+{#if site?.published}
+  <section class="card">
+    <header><h2>Admin interface</h2><p class="muted">Where this interface is served, over HTTPS only. It also answers by IP address.</p></header>
+    <form class="stack" onsubmit={saveSite}>
+      <div class="form-grid" style="grid-template-columns: 1fr 130px 1fr">
+        <label class="field">Server name (FQDN)
+          <input type="text" bind:value={site.fqdn} required disabled={!admin} spellcheck="false" />
+        </label>
+        <label class="field">HTTPS port
+          <input type="number" bind:value={site.port} min="1" max="65535" required disabled={!admin} />
+        </label>
+        <label class="field">Certificate
+          <select bind:value={site.certificate_id} disabled={!admin}>
+            <option value={null}>Self-signed</option>
+            {#each siteCerts.filter((c) => c.status === 'valid' || c.status === 'renewing' || c.id === site?.certificate_id) as c}
+              <option value={c.id}>{c.name} ({c.domains.join(', ')})</option>
+            {/each}
+          </select>
+        </label>
+      </div>
+      {#if site.certificate_id == null && site.self_signed_fingerprint}
+        <p class="hint">The self-signed certificate makes browsers warn. Its SHA-256 fingerprint is
+          <span class="mono" style="word-break:break-all">{site.self_signed_fingerprint}</span>, valid until {date(site.self_signed_expires)};
+          it renews itself. For a trusted one, request a certificate for this name on the
+          <a href="#/certificates">Certificates</a> page and select it here.</p>
+      {/if}
+      {#if siteError}<div class="notice error" role="alert">{siteError}</div>{/if}
+      {#if admin}<div class="row"><button class="primary" disabled={siteSaving}>{siteSaving ? 'Applying...' : 'Save and apply'}</button>
+        <span class="hint">Changing the name or port moves this page to the new address.</span></div>{/if}
+    </form>
+  </section>
+{/if}
+
+<section class="card flush">
+  <header><h2>API tokens</h2><p class="muted">For scripts and automation. Send as <code>Authorization: Bearer &lt;token&gt;</code>.
+    Prometheus can scrape <code>/metrics</code> with a read-only token.</p></header>
+  {#if tokens.length}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Name</th><th>Access</th><th>Last used</th><th>Expires</th><th></th></tr></thead>
+        <tbody>
+          {#each tokens as t (t.id)}
+            <tr>
+              <td style="font-weight:600">{t.name}</td>
+              <td>{t.scopes === 'write' ? 'Read and write' : 'Read only'}</td>
+              <td class="muted">{t.last_used_at ? dateTime(t.last_used_at) : 'never'}</td>
+              <td class="muted">{t.expires_at ? date(t.expires_at) : 'never'}</td>
+              <td class="actions"><button class="small danger" onclick={() => removeToken(t)}>Revoke</button></td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+  {/if}
+  <form class="row wrap newtoken" onsubmit={createToken}>
+    <input type="text" bind:value={tokenForm.name} placeholder="Token name" required maxlength="100" style="width:220px" aria-label="Token name" />
+    <select bind:value={tokenForm.scopes} style="width:auto" aria-label="Access">
+      <option value="read">Read only</option><option value="write">Read and write</option>
+    </select>
+    <select bind:value={tokenForm.expires_in_days} style="width:auto" aria-label="Expiry">
+      <option value={0}>Never expires</option><option value={30}>30 days</option><option value={90}>90 days</option><option value={365}>1 year</option>
+    </select>
+    <button>Create token</button>
+  </form>
+</section>
+
+{#if admin}
+  <section class="card flush">
+    <header class="spread"><h2>Users</h2><button onclick={() => { userForm = blankUser(); userError = ''; addingUser = true; }}>Add user</button></header>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Name</th><th>Email</th><th>Can</th><th>For</th><th></th></tr></thead>
+        <tbody>
+          {#each users as u (u.id)}
+            <tr>
+              <td style="font-weight:600">{u.name}{#if u.disabled} <span class="badge">Disabled</span>{/if}</td>
+              <td>{u.email}</td>
+              <td>{roleText(u)}</td>
+              <td class="mono">{scopeText(u)}</td>
+              <td class="actions"><button class="small" onclick={() => editUser(u)}>Access</button>
+                {#if u.id !== auth.user?.id}<button class="small danger" onclick={() => removeUser(u)}>Delete</button>{/if}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+  </section>
+{/if}
+
+{#if admin}
+  <section class="card flush">
+    <header class="spread"><div><h2>Activity</h2><p class="muted">Every change made through ngmym, newest first.</p></div>
+      <button class="small" onclick={() => loadAudit()}>Refresh</button></header>
+    {#if audit.length}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>When</th><th>Who</th><th>Action</th><th>What</th></tr></thead>
+          <tbody>
+            {#each audit as e (e.id)}
+              <tr><td class="nowrap">{dateTime(e.created_at)}</td><td>{e.user || 'ngmym'}</td><td>{e.action}</td><td>{what(e)}</td></tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+      {#if auditMore}<div class="newtoken" style="text-align:center"><button onclick={() => loadAudit(true)}>Load older activity</button></div>{/if}
+    {:else}
+      <div class="empty">Nothing recorded yet.</div>
+    {/if}
+  </section>
+{/if}
+
+{#if newToken}
+  <Modal title="Your new token" onclose={() => (newToken = '')}>
+    <p>Copy it now. It is shown only this once.</p>
+    <input type="text" readonly value={newToken} class="mono" onfocus={(e) => e.currentTarget.select()} aria-label="Token" />
+    {#snippet footer()}
+      <button onclick={() => navigator.clipboard?.writeText(newToken).then(() => toast('Copied.'))}>Copy</button>
+      <button class="primary" onclick={() => (newToken = '')}>Done</button>
+    {/snippet}
+  </Modal>
+{/if}
+
+{#if addingUser}
+  <Modal title={userForm.id ? `Access for ${userForm.email}` : 'Add user'} onclose={() => (addingUser = false)}>
+    <form id="user-form" class="stack" onsubmit={createUser}>
+      {#if !userForm.id}
+        <label class="field">Email<input type="email" bind:value={userForm.email} required autocomplete="off" /></label>
+        <label class="field">Name<input type="text" bind:value={userForm.name} autocomplete="off" /></label>
+        <label class="field">Password
+          <input type="password" bind:value={userForm.password} required minlength="10" autocomplete="new-password" />
+          <small>At least 10 characters. The user can change it after signing in.</small>
+        </label>
+      {/if}
+      <label class="check"><input type="checkbox" bind:checked={userForm.is_admin} /> Administrator: everything, including users, nginx itself, raw nginx configuration and error pages</label>
+      {#if !userForm.is_admin}
+        <fieldset class="access">
+          <legend>What they can do</legend>
+          <label class="check"><input type="checkbox" bind:checked={userForm.config_read} disabled={userForm.config_write} /> View configuration (hosts, certificates, access lists)</label>
+          <label class="check"><input type="checkbox" bind:checked={userForm.config_write} onchange={() => { if (userForm.config_write) userForm.config_read = true; }} /> Change configuration</label>
+          <label class="check"><input type="checkbox" bind:checked={userForm.analytics} /> View analytics</label>
+        </fieldset>
+        <fieldset class="access">
+          <legend>For which domains</legend>
+          <label class="check"><input type="radio" bind:group={userForm.everywhere} value={true} /> All domains</label>
+          <label class="check"><input type="radio" bind:group={userForm.everywhere} value={false} /> Only these</label>
+          {#if !userForm.everywhere}
+            <textarea bind:value={userForm.domains} required rows="3" placeholder={'app.example.com\n*.team.example.com'} style="min-height:70px" aria-label="Domains"></textarea>
+            <small class="hint">One per line. <code>*.example.com</code> covers every name below example.com. The user sees and changes only hosts whose
+              domains all fall inside this list, and analytics for those hosts. Streams, access lists and rollbacks need "All domains".</small>
+          {/if}
+        </fieldset>
+      {/if}
+      {#if userForm.id}
+        <label class="field">New password (leave empty to keep the current one)
+          <input type="password" bind:value={userForm.password} minlength="10" autocomplete="new-password" />
+          <small>Setting one signs the user out everywhere.</small>
+        </label>
+        {#if userForm.id !== auth.user?.id}
+          <label class="check"><input type="checkbox" bind:checked={userForm.disabled} /> Account disabled: cannot sign in; its sessions and API tokens are removed</label>
+        {/if}
+      {/if}
+      {#if userError}<div class="notice error" role="alert">{userError}</div>{/if}
+    </form>
+    {#snippet footer()}
+      <button onclick={() => (addingUser = false)}>Cancel</button>
+      <button class="primary" form="user-form">{userForm.id ? 'Save' : 'Create user'}</button>
+    {/snippet}
+  </Modal>
+{/if}
+
+<style>
+  .newtoken { padding: 12px 16px; border-top: 1px solid var(--border); }
+  .access { border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+  .access legend { font-size: 12.5px; font-weight: 600; color: var(--text-2); padding: 0 6px; }
+</style>

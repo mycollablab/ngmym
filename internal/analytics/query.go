@@ -1,0 +1,465 @@
+package analytics
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// Filter is the common parameter set of every dashboard query. All values are
+// bound parameters; nothing from the request reaches the SQL text.
+type Filter struct {
+	From, To time.Time
+	HostID   uint32 // 0 = all hosts
+	// HostIDs, when not nil, limits results to these hosts (a user whose
+	// account is scoped to some domains). Empty means no host at all.
+	HostIDs     []uint32
+	StatusClass int // 2..5, 0 = all
+	Method      string
+	PathPrefix  string
+}
+
+// Querier builds and runs the whitelisted dashboard queries.
+type Querier struct {
+	db         *sql.DB
+	partitions func() []Partition
+	sem        chan struct{}
+	timeout    time.Duration
+}
+
+func NewQuerier(db *DB, partitions func() []Partition, concurrency int, timeout time.Duration) *Querier {
+	return &Querier{db: db.Read(), partitions: partitions, sem: make(chan struct{}, concurrency), timeout: timeout}
+}
+
+// source returns the FROM/WHERE part covering f, or ok=false when no
+// partition overlaps the range (the answer is then empty without a query).
+func (q *Querier) source(f Filter) (sqlText string, args []any, ok bool) {
+	var tables []string
+	for _, p := range q.partitions() {
+		if p.Day.Before(f.To) && p.End().After(f.From) {
+			tables = append(tables, "SELECT * FROM "+p.Table)
+		}
+	}
+	if len(tables) == 0 {
+		return "", nil, false
+	}
+	var b strings.Builder
+	b.WriteString(" FROM (" + strings.Join(tables, " UNION ALL BY NAME ") + ") WHERE ts >= ? AND ts < ?")
+	args = append(args, f.From.UTC(), f.To.UTC())
+	if f.HostID != 0 {
+		b.WriteString(" AND host_id = ?")
+		args = append(args, f.HostID)
+	}
+	if f.HostIDs != nil {
+		if len(f.HostIDs) == 0 {
+			b.WriteString(" AND false")
+		} else {
+			b.WriteString(" AND host_id IN (" + strings.TrimSuffix(strings.Repeat("?, ", len(f.HostIDs)), ", ") + ")")
+			for _, id := range f.HostIDs {
+				args = append(args, id)
+			}
+		}
+	}
+	if f.StatusClass != 0 {
+		b.WriteString(" AND status >= ? AND status < ?")
+		args = append(args, f.StatusClass*100, f.StatusClass*100+100)
+	}
+	if f.Method != "" {
+		b.WriteString(" AND method = ?")
+		args = append(args, f.Method)
+	}
+	if f.PathPrefix != "" {
+		b.WriteString(" AND starts_with(path, ?)")
+		args = append(args, f.PathPrefix)
+	}
+	return b.String(), args, true
+}
+
+// run executes one query built by build. If a partition was dropped between
+// catalog snapshot and execution, it rebuilds from a fresh snapshot once.
+// scan is called once per row. An empty partition set yields no rows.
+func (q *Querier) run(ctx context.Context, f Filter, build func(src string) string, extra []any, scan func(*sql.Rows) error) error {
+	select {
+	case q.sem <- struct{}{}:
+		defer func() { <-q.sem }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	ctx, cancel := context.WithTimeout(ctx, q.timeout)
+	defer cancel()
+
+	for attempt := 0; ; attempt++ {
+		src, args, ok := q.source(f)
+		if !ok {
+			return nil
+		}
+		err := q.query(ctx, build(src), append(args, extra...), scan)
+		if err != nil && attempt == 0 && strings.Contains(err.Error(), "Catalog Error") {
+			continue
+		}
+		return err
+	}
+}
+
+func (q *Querier) query(ctx context.Context, text string, args []any, scan func(*sql.Rows) error) error {
+	rows, err := q.db.QueryContext(ctx, text, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if err := scan(rows); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+// ---- summary ----
+
+type Summary struct {
+	Requests      int64    `json:"requests"`
+	Bytes         int64    `json:"bytes"`
+	Errors4xx     int64    `json:"errors_4xx"`
+	Errors5xx     int64    `json:"errors_5xx"`
+	ErrorRate     float64  `json:"error_rate"` // 5xx / requests
+	UniqueClients int64    `json:"unique_clients"`
+	P50US         *float64 `json:"p50_us"`
+	P95US         *float64 `json:"p95_us"`
+	P99US         *float64 `json:"p99_us"`
+}
+
+func (q *Querier) Summary(ctx context.Context, f Filter) (Summary, error) {
+	var s Summary
+	err := q.run(ctx, f, func(src string) string {
+		return `SELECT count(*), coalesce(sum(bytes_sent), 0)::BIGINT,
+			count(*) FILTER (WHERE status >= 400 AND status < 500),
+			count(*) FILTER (WHERE status >= 500),
+			approx_count_distinct(client_ip),
+			approx_quantile(request_time_us, 0.5)::DOUBLE,
+			approx_quantile(request_time_us, 0.95)::DOUBLE,
+			approx_quantile(request_time_us, 0.99)::DOUBLE` + src
+	}, nil, func(r *sql.Rows) error {
+		var p50, p95, p99 sql.NullFloat64
+		if err := r.Scan(&s.Requests, &s.Bytes, &s.Errors4xx, &s.Errors5xx, &s.UniqueClients, &p50, &p95, &p99); err != nil {
+			return err
+		}
+		s.P50US, s.P95US, s.P99US = fptr(p50), fptr(p95), fptr(p99)
+		return nil
+	})
+	if s.Requests > 0 {
+		s.ErrorRate = float64(s.Errors5xx) / float64(s.Requests)
+	}
+	return s, err
+}
+
+func fptr(n sql.NullFloat64) *float64 {
+	if !n.Valid {
+		return nil
+	}
+	return &n.Float64
+}
+
+// ---- time series ----
+
+var bucketSteps = []time.Duration{
+	time.Second, 5 * time.Second, 10 * time.Second, 30 * time.Second,
+	time.Minute, 5 * time.Minute, 10 * time.Minute, 30 * time.Minute,
+	time.Hour, 3 * time.Hour, 6 * time.Hour, 12 * time.Hour, 24 * time.Hour,
+}
+
+// BucketFor picks the smallest step that yields at most ~300 points.
+func BucketFor(span time.Duration) time.Duration {
+	for _, s := range bucketSteps {
+		if span/s <= 300 {
+			return s
+		}
+	}
+	return bucketSteps[len(bucketSteps)-1]
+}
+
+// bucketExpr is the bucket start as unix seconds. The step is an integer we
+// computed, never request input.
+func bucketExpr(step time.Duration) string {
+	return fmt.Sprintf("epoch(time_bucket(INTERVAL '%d seconds', ts))::BIGINT", int64(step/time.Second))
+}
+
+var metricExprs = map[string]string{
+	"requests": "count(*)::DOUBLE",
+	"bytes":    "coalesce(sum(bytes_sent), 0)::DOUBLE",
+	"p95":      "approx_quantile(request_time_us, 0.95)::DOUBLE",
+	"errors":   "(count(*) FILTER (WHERE status >= 500))::DOUBLE",
+}
+
+var ErrBadParam = errors.New("invalid parameter")
+
+type Point struct {
+	T int64    `json:"t"` // bucket start, unix seconds
+	V *float64 `json:"v"`
+}
+
+type Series struct {
+	Metric      string  `json:"metric"`
+	StepSeconds int64   `json:"step_seconds"`
+	Points      []Point `json:"points"`
+}
+
+func (q *Querier) Timeseries(ctx context.Context, f Filter, metric string) (Series, error) {
+	expr, ok := metricExprs[metric]
+	if !ok {
+		return Series{}, fmt.Errorf("%w: metric", ErrBadParam)
+	}
+	step := BucketFor(f.To.Sub(f.From))
+	out := Series{Metric: metric, StepSeconds: int64(step / time.Second), Points: []Point{}}
+	err := q.run(ctx, f, func(src string) string {
+		return "SELECT " + bucketExpr(step) + " AS b, " + expr + src + " GROUP BY b ORDER BY b"
+	}, nil, func(r *sql.Rows) error {
+		var p Point
+		var v sql.NullFloat64
+		if err := r.Scan(&p.T, &v); err != nil {
+			return err
+		}
+		p.V = fptr(v)
+		out.Points = append(out.Points, p)
+		return nil
+	})
+	return out, err
+}
+
+// ---- status ----
+
+type StatusCount struct {
+	Status int   `json:"status"`
+	Count  int64 `json:"count"`
+}
+
+type StatusBreakdown struct {
+	StepSeconds int64          `json:"step_seconds"`
+	ByStatus    []StatusCount  `json:"by_status"`
+	OverTime    []statusBucket `json:"over_time"`
+}
+
+type statusBucket struct {
+	T    int64 `json:"t"`
+	C1xx int64 `json:"1xx"`
+	C2xx int64 `json:"2xx"`
+	C3xx int64 `json:"3xx"`
+	C4xx int64 `json:"4xx"`
+	C5xx int64 `json:"5xx"`
+}
+
+func (q *Querier) Status(ctx context.Context, f Filter) (StatusBreakdown, error) {
+	step := BucketFor(f.To.Sub(f.From))
+	out := StatusBreakdown{StepSeconds: int64(step / time.Second), ByStatus: []StatusCount{}, OverTime: []statusBucket{}}
+	err := q.run(ctx, f, func(src string) string {
+		return "SELECT status, count(*) AS n" + src + " GROUP BY status ORDER BY n DESC, status"
+	}, nil, func(r *sql.Rows) error {
+		var c StatusCount
+		if err := r.Scan(&c.Status, &c.Count); err != nil {
+			return err
+		}
+		out.ByStatus = append(out.ByStatus, c)
+		return nil
+	})
+	if err != nil {
+		return out, err
+	}
+	err = q.run(ctx, f, func(src string) string {
+		return "SELECT " + bucketExpr(step) + ` AS b,
+			count(*) FILTER (WHERE status < 200),
+			count(*) FILTER (WHERE status >= 200 AND status < 300),
+			count(*) FILTER (WHERE status >= 300 AND status < 400),
+			count(*) FILTER (WHERE status >= 400 AND status < 500),
+			count(*) FILTER (WHERE status >= 500)` + src + " GROUP BY b ORDER BY b"
+	}, nil, func(r *sql.Rows) error {
+		var b statusBucket
+		if err := r.Scan(&b.T, &b.C1xx, &b.C2xx, &b.C3xx, &b.C4xx, &b.C5xx); err != nil {
+			return err
+		}
+		out.OverTime = append(out.OverTime, b)
+		return nil
+	})
+	return out, err
+}
+
+// ---- latency ----
+
+type Quantiles struct {
+	P50 *float64 `json:"p50_us"`
+	P90 *float64 `json:"p90_us"`
+	P95 *float64 `json:"p95_us"`
+	P99 *float64 `json:"p99_us"`
+}
+
+type LatencyBucket struct {
+	T int64 `json:"t"`
+	Quantiles
+}
+
+type Latency struct {
+	StepSeconds int64           `json:"step_seconds"`
+	Total       Quantiles       `json:"total"`
+	Upstream    Quantiles       `json:"upstream"`
+	OverTime    []LatencyBucket `json:"over_time"` // total request time
+}
+
+func quantileCols(col string) string {
+	var parts []string
+	for _, p := range []string{"0.5", "0.9", "0.95", "0.99"} {
+		parts = append(parts, "approx_quantile("+col+", "+p+")::DOUBLE")
+	}
+	return strings.Join(parts, ", ")
+}
+
+func (q *Querier) Latency(ctx context.Context, f Filter) (Latency, error) {
+	step := BucketFor(f.To.Sub(f.From))
+	out := Latency{StepSeconds: int64(step / time.Second), OverTime: []LatencyBucket{}}
+	err := q.run(ctx, f, func(src string) string {
+		return "SELECT " + quantileCols("request_time_us") + ", " + quantileCols("upstream_time_us") + src
+	}, nil, func(r *sql.Rows) error {
+		var v [8]sql.NullFloat64
+		if err := r.Scan(&v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]); err != nil {
+			return err
+		}
+		out.Total = Quantiles{fptr(v[0]), fptr(v[1]), fptr(v[2]), fptr(v[3])}
+		out.Upstream = Quantiles{fptr(v[4]), fptr(v[5]), fptr(v[6]), fptr(v[7])}
+		return nil
+	})
+	if err != nil {
+		return out, err
+	}
+	err = q.run(ctx, f, func(src string) string {
+		return "SELECT " + bucketExpr(step) + " AS b, " + quantileCols("request_time_us") + src + " GROUP BY b ORDER BY b"
+	}, nil, func(r *sql.Rows) error {
+		var b LatencyBucket
+		var v [4]sql.NullFloat64
+		if err := r.Scan(&b.T, &v[0], &v[1], &v[2], &v[3]); err != nil {
+			return err
+		}
+		b.Quantiles = Quantiles{fptr(v[0]), fptr(v[1]), fptr(v[2]), fptr(v[3])}
+		out.OverTime = append(out.OverTime, b)
+		return nil
+	})
+	return out, err
+}
+
+// ---- top N ----
+
+var dimExprs = map[string]string{
+	"path":          "path",
+	"host":          "host",
+	"client_ip":     "client_ip",
+	"user_agent":    "user_agent",
+	"referer":       "referer",
+	"upstream_addr": "upstream_addr",
+}
+
+type TopRow struct {
+	Key      *string  `json:"key"`
+	Requests int64    `json:"requests"`
+	Bytes    int64    `json:"bytes"`
+	P95US    *float64 `json:"p95_us"`
+}
+
+func (q *Querier) Top(ctx context.Context, f Filter, dim string, limit int) ([]TopRow, error) {
+	col, ok := dimExprs[dim]
+	if !ok {
+		return nil, fmt.Errorf("%w: dim", ErrBadParam)
+	}
+	out := []TopRow{}
+	err := q.run(ctx, f, func(src string) string {
+		return "SELECT " + col + ` AS k, count(*) AS n, coalesce(sum(bytes_sent), 0)::BIGINT,
+			approx_quantile(request_time_us, 0.95)::DOUBLE` + src + " GROUP BY k ORDER BY n DESC, k LIMIT ?"
+	}, []any{limit}, func(r *sql.Rows) error {
+		var t TopRow
+		var k sql.NullString
+		var p sql.NullFloat64
+		if err := r.Scan(&k, &t.Requests, &t.Bytes, &p); err != nil {
+			return err
+		}
+		if k.Valid {
+			t.Key = &k.String
+		}
+		t.P95US = fptr(p)
+		out = append(out, t)
+		return nil
+	})
+	return out, err
+}
+
+// ---- raw requests ----
+
+type Request struct {
+	TS             time.Time `json:"ts"`
+	HostID         uint32    `json:"host_id"`
+	Host           *string   `json:"host"`
+	ClientIP       *string   `json:"client_ip"`
+	Method         *string   `json:"method"`
+	Path           *string   `json:"path"`
+	Query          *string   `json:"query"`
+	Protocol       *string   `json:"protocol"`
+	Status         int       `json:"status"`
+	BytesSent      *int64    `json:"bytes_sent"`
+	RequestTimeUS  *int64    `json:"request_time_us"`
+	UpstreamTimeUS *int64    `json:"upstream_time_us"`
+	UpstreamStatus *int64    `json:"upstream_status"`
+	UpstreamAddr   *string   `json:"upstream_addr"`
+	Referer        *string   `json:"referer"`
+	UserAgent      *string   `json:"user_agent"`
+	RequestID      string    `json:"request_id"`
+}
+
+// Cursor is the keyset position: rows strictly before (TS, RequestID).
+type Cursor struct {
+	TS        time.Time
+	RequestID string
+}
+
+// Requests returns the most recent rows first, paginated by (ts, request_id).
+func (q *Querier) Requests(ctx context.Context, f Filter, before *Cursor, limit int) ([]Request, error) {
+	out := []Request{}
+	var extra []any
+	keyset := ""
+	if before != nil {
+		keyset = " AND (ts < ? OR (ts = ? AND coalesce(request_id, '') < ?))"
+		extra = append(extra, before.TS.UTC(), before.TS.UTC(), before.RequestID)
+	}
+	extra = append(extra, limit)
+	err := q.run(ctx, f, func(src string) string {
+		return `SELECT ts, host_id, host, client_ip, method, path, query, protocol, status,
+			bytes_sent::BIGINT, request_time_us::BIGINT, upstream_time_us::BIGINT, upstream_status::BIGINT,
+			upstream_addr, referer, user_agent, coalesce(request_id, '')` + src + keyset +
+			" ORDER BY ts DESC, coalesce(request_id, '') DESC LIMIT ?"
+	}, extra, func(r *sql.Rows) error {
+		var x Request
+		var host, ip, method, path, query, proto, uaddr, ref, ua sql.NullString
+		var bytes, rt, ut, us sql.NullInt64
+		if err := r.Scan(&x.TS, &x.HostID, &host, &ip, &method, &path, &query, &proto, &x.Status,
+			&bytes, &rt, &ut, &us, &uaddr, &ref, &ua, &x.RequestID); err != nil {
+			return err
+		}
+		x.Host, x.ClientIP, x.Method, x.Path, x.Query, x.Protocol = sptr(host), sptr(ip), sptr(method), sptr(path), sptr(query), sptr(proto)
+		x.UpstreamAddr, x.Referer, x.UserAgent = sptr(uaddr), sptr(ref), sptr(ua)
+		x.BytesSent, x.RequestTimeUS, x.UpstreamTimeUS, x.UpstreamStatus = iptr(bytes), iptr(rt), iptr(ut), iptr(us)
+		out = append(out, x)
+		return nil
+	})
+	return out, err
+}
+
+func sptr(n sql.NullString) *string {
+	if !n.Valid {
+		return nil
+	}
+	return &n.String
+}
+
+func iptr(n sql.NullInt64) *int64 {
+	if !n.Valid {
+		return nil
+	}
+	return &n.Int64
+}

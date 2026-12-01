@@ -1,0 +1,20 @@
+# Managed by ngmym. Redirection host {{.Host.ID}}.
+server {
+{{template "listen" .}}
+    server_name {{join .Host.Domains " "}};
+
+    # Analytics counts redirection and 404 hosts under host 0.
+    set $ngmym_host_id 0;
+    access_log {{.P.Syslog}};
+    include {{.P.Live}}/errors.conf;
+
+{{template "acme" .}}
+{{- if .Host.AdvancedConfig}}
+
+    # BEGIN advanced config (raw, entered by an administrator)
+{{indent 4 .Host.AdvancedConfig}}
+    # END advanced config
+{{- end}}
+
+    location / { return {{.Host.HTTPCode}} {{.Target}}; }
+}

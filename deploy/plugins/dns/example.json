@@ -1,0 +1,12 @@
+{
+  "type": "example",
+  "label": "Example DNS service",
+  "description": "Template for a DNS plugin. See example.sh.",
+  "command": "example.sh",
+  "timeout_seconds": 120,
+  "propagation_seconds": 30,
+  "fields": [
+    {"name": "api_url", "label": "API URL", "required": true, "help": "https://dns.example.com/api/v1"},
+    {"name": "api_token", "label": "API token", "secret": true, "required": true}
+  ]
+}

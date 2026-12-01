@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngmym</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 3rem auto; max-width: 40rem; padding: 0 1rem; color: #1c1c1c; background: #fafafa; }
+  @media (prefers-color-scheme: dark) { body { color: #e8e8e8; background: #161616; } a { color: #8ab4f8; } }
+  code { font-size: .9em; }
+</style>
+</head>
+<body>
+<h1>ngmym</h1>
+<p>The server is running, but this binary was built without the web interface. Build it with <code>make build</code> (needs Node). The API is available:</p>
+<ul>
+  <li><a href="/healthz"><code>/healthz</code></a></li>
+  <li><a href="/api/analytics/summary"><code>/api/analytics/summary</code></a></li>
+  <li><a href="/api/analytics/timeseries?metric=requests"><code>/api/analytics/timeseries</code></a></li>
+  <li><a href="/api/analytics/ingest"><code>/api/analytics/ingest</code></a></li>
+</ul>
+</body>
+</html>

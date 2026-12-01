@@ -1,0 +1,22 @@
+# Managed by ngmym. TCP and UDP forwarding; included inside the stream block.
+{{- range .Streams}}
+{{- $s := .}}
+{{- if .TCP}}
+server {
+    listen {{.ListenPort}};
+{{- if $.P.IPv6}}
+    listen [::]:{{.ListenPort}};
+{{- end}}
+    proxy_pass {{hostport .ForwardHost .ForwardPort}};
+}
+{{- end}}
+{{- if .UDP}}
+server {
+    listen {{.ListenPort}} udp;
+{{- if $.P.IPv6}}
+    listen [::]:{{.ListenPort}} udp;
+{{- end}}
+    proxy_pass {{hostport .ForwardHost .ForwardPort}};
+}
+{{- end}}
+{{- end}}

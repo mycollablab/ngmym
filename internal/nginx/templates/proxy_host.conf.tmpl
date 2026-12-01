@@ -1,0 +1,168 @@
+{{- define "headers" -}}
+{{- range . }}
+        {{if eq .Direction "request"}}proxy_set_header {{.Name}} {{quote .Value}};{{else}}add_header {{.Name}} {{quote .Value}} always;{{end}}
+{{- end }}
+{{- end -}}
+
+{{- define "proxy" -}}
+        proxy_pass {{.Target}};
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Request-ID $request_id;
+{{- if .Host.Websockets}}
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $ngmym_connection_upgrade;
+{{- else}}
+        proxy_set_header Connection "";
+{{- end}}
+{{- if .StripAuth}}
+        proxy_set_header Authorization "";
+{{- end}}
+{{- if and .Host.ErrorPages .Host.InterceptErrors}}
+        proxy_intercept_errors on;
+{{- end}}
+{{- if .Host.Caching}}
+        proxy_cache ngmym_cache;
+        proxy_cache_valid 200 301 302 {{.CacheMinutes}}m;
+        add_header X-Cache-Status $upstream_cache_status always;
+{{- end}}
+{{- if and .TLS .Host.HSTS}}
+        add_header Strict-Transport-Security "max-age=63072000{{if .Host.HSTSSubdomains}}; includeSubDomains{{end}}" always;
+{{- end}}
+{{- with .LocationOptions}}
+{{.}}
+{{- end}}
+{{- template "headers" .Headers}}
+{{- end -}}
+
+# Managed by ngmym. Proxy host {{.Host.ID}}.
+{{- with .HTTPOptions}}
+{{.}}{{- end}}
+{{- if .UpstreamBlock}}
+upstream {{.UpstreamBlock}} {
+{{- range .Host.Upstreams}}
+    server {{hostport .Host .Port}} weight={{.Weight}}{{with .MaxFails}} max_fails={{.}}{{end}}{{with .FailTimeoutS}} fail_timeout={{.}}s{{end}}{{if .Backup}} backup{{end}};
+{{- end}}
+{{- with .UpstreamOptions}}
+{{.}}
+{{- end}}
+}
+{{- end}}
+{{- if .RedirectServer}}
+server {
+    listen {{.P.HTTPPort}};
+{{- if .P.IPv6}}
+    listen [::]:{{.P.HTTPPort}};
+{{- end}}
+    server_name {{join .Host.Domains " "}};
+    access_log off;
+{{template "acme" .}}
+    location / { return 301 {{.P.HTTPSRedirect}}; }
+}
+{{- end}}
+server {
+{{- if not .RedirectServer}}
+    listen {{.P.HTTPPort}};
+{{- if .P.IPv6}}
+    listen [::]:{{.P.HTTPPort}};
+{{- end}}
+{{- end}}
+{{- if .TLS}}
+    listen {{.P.HTTPSPort}} ssl{{if and .Host.HTTP2 (not .P.HTTP2Directive)}} http2{{end}};
+{{- if .P.IPv6}}
+    listen [::]:{{.P.HTTPSPort}} ssl{{if and .Host.HTTP2 (not .P.HTTP2Directive)}} http2{{end}};
+{{- end}}
+{{- if and .Host.HTTP2 .P.HTTP2Directive}}
+    http2 on;
+{{- end}}
+    ssl_certificate     {{.CertDir}}/fullchain.pem;
+    ssl_certificate_key {{.CertDir}}/privkey.pem;
+    ssl_protocols {{.Protocols}};
+    ssl_session_cache shared:ngmym_ssl:10m;
+    ssl_session_timeout 1d;
+    ssl_session_tickets off;
+{{- end}}
+    server_name {{join .Host.Domains " "}};
+
+    set $ngmym_host_id {{.Host.ID}};
+{{- with .ServerOptions}}
+{{.}}
+{{- end}}
+{{- if .Collect}}
+    access_log {{.P.Syslog}};
+{{- end}}
+{{- if .Host.FileLog}}
+    access_log {{.P.LogDir}}/ngmym_proxy_{{.Host.ID}}.log;
+{{- end}}
+{{- if not (or .Collect .Host.FileLog)}}
+    access_log off;
+{{- end}}
+{{- if .Host.ErrorPages}}
+    include {{.P.Live}}/errors.conf;
+{{- end}}
+{{- if .Access}}
+
+    # Access list {{.Access.ID}}: {{if .Access.SatisfyAny}}an allowed address or a valid login is enough{{else}}address rules and login must both pass{{end}}.
+    satisfy {{if .Access.SatisfyAny}}any{{else}}all{{end}};
+{{- range .AccessRules}}
+    {{.Action}} {{.CIDR}};
+{{- end}}
+{{- if .Access.Users}}
+    auth_basic "Authorization required";
+    auth_basic_user_file {{.AccessFile}};
+{{- end}}
+{{- end}}
+
+{{template "acme" .}}
+{{- if .Host.BlockExploits}}
+
+    # Block common exploit probes.
+    if ($query_string ~* "(<|%3C).*script.*(>|%3E)") { return 403; }
+    if ($query_string ~* "union.*select.*\(") { return 403; }
+    if ($query_string ~* "[a-zA-Z0-9_]=(\.\.//?)+") { return 403; }
+    if ($query_string ~* "base64_(en|de)code\(.*\)") { return 403; }
+    if ($query_string ~* "GLOBALS(=|\[|%[0-9A-Z]{0,2})") { return 403; }
+{{- end}}
+{{- if .Host.AdvancedConfig}}
+
+    # BEGIN advanced config (raw, entered by an administrator)
+{{indent 4 .Host.AdvancedConfig}}
+    # END advanced config
+{{- end}}
+
+{{- if .Static}}
+
+    # Static host: serves the files stored with it.
+    location / {
+        root {{.StaticRoot}};
+        index index.html;
+        try_files $uri $uri/ {{if .Host.StaticFallback}}/index.html{{else}}=404{{end}};
+{{- with .LocationOptions}}
+{{.}}
+{{- end}}
+{{- if and .TLS .Host.HSTS}}
+        add_header Strict-Transport-Security "max-age=63072000{{if .Host.HSTSSubdomains}}; includeSubDomains{{end}}" always;
+{{- end}}
+{{- range .Host.Headers}}{{if eq .Direction "response"}}
+        add_header {{.Name}} {{quote .Value}} always;{{end}}{{end}}
+    }
+{{- else}}
+
+    location / {
+{{template "proxy" (loc . .Target .Host.Headers)}}
+    }
+{{- end}}
+{{- range .Host.Locations}}
+
+    location {{.Match}} {
+{{template "proxy" (loc $ (target $ .) .Headers)}}
+{{- if .AdvancedConfig}}
+{{indent 8 .AdvancedConfig}}
+{{- end}}
+    }
+{{- end}}
+}

@@ -1,0 +1,513 @@
+// Package app wires the components together and owns startup and shutdown
+// order.
+package app
+
+import (
+	"runtime"
+
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"golang.org/x/sys/cpu"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/user"
+	"path/filepath"
+	"strconv"
+	"syscall"
+	"time"
+
+	"golang.org/x/sync/errgroup"
+
+	"github.com/mycollablab/ngmym/internal/acme"
+	"github.com/mycollablab/ngmym/internal/analytics"
+	"github.com/mycollablab/ngmym/internal/api"
+	"github.com/mycollablab/ngmym/internal/auth"
+	"github.com/mycollablab/ngmym/internal/cluster"
+	"github.com/mycollablab/ngmym/internal/config"
+	"github.com/mycollablab/ngmym/internal/ingest"
+	"github.com/mycollablab/ngmym/internal/nginx"
+	"github.com/mycollablab/ngmym/internal/secrets"
+	"github.com/mycollablab/ngmym/internal/selfsigned"
+	"github.com/mycollablab/ngmym/internal/store"
+	"github.com/mycollablab/ngmym/web"
+)
+
+const shutdownDeadline = 20 * time.Second
+
+// Run starts everything and blocks until ctx is cancelled or a component
+// fails. Each startup step fails fast with a clear message.
+func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logger) error {
+	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
+		return fmt.Errorf("data dir: %w", err)
+	}
+	unlock, err := Lock(cfg.LockPath())
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	st, err := store.Open(ctx, cfg.SQLitePath())
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	if err := ensureSetupToken(ctx, st, log); err != nil {
+		return err
+	}
+	// Retention is a runtime setting: read fresh so a change in the UI takes
+	// effect without a restart. Process config is only the fallback.
+	retention := func() time.Duration {
+		return time.Duration(st.RetentionHours(context.Background(), cfg.Analytics.RetentionHours)) * time.Hour
+	}
+
+	// nginx's workers reach ngmym through sockets in the run directory (the
+	// admin interface, certificate challenges, the access log), so they need
+	// to be able to enter it. This must not depend on which of those sockets
+	// this run opens.
+	if err := os.MkdirAll(cfg.RunDir, 0o750); err != nil {
+		return fmt.Errorf("run dir: %w", err)
+	}
+	if gid := groupID(cfg.SocketGroup); gid != 0 {
+		if err := os.Chown(cfg.RunDir, -1, gid); err != nil {
+			log.Warn("could not give the nginx worker group access to the run directory", "dir", cfg.RunDir, "group", cfg.SocketGroup, "err", err)
+		}
+	}
+
+	// Analytics can be off: by choice, or because this CPU cannot run the
+	// analytics database. ngmym then manages nginx and nothing else.
+	off := AnalyticsOff(cfg)
+	stopIngest := func() {}
+	var querier *analytics.Querier
+	var writer *analytics.Writer
+	writerStats := func() analytics.WriterStats { return analytics.WriterStats{} }
+	ingestStats := func() ingest.Stats { return ingest.Stats{} }
+	if off != "" {
+		log.Warn("analytics are off", "reason", off)
+	} else {
+		db, err := analytics.Open(ctx, analytics.Options{
+			Path:        cfg.DuckDBPath(),
+			MemoryLimit: cfg.Analytics.MemoryLimit,
+			Threads:     cfg.Analytics.Threads,
+			ReadPool:    cfg.Analytics.ReadPool,
+		}, log)
+		if err != nil {
+			return err
+		}
+		defer db.Close()
+
+		pipeline, err := ingest.Listen(ingest.Options{
+			SocketPath:   cfg.AccessSocket(),
+			SocketGroup:  cfg.SocketGroup,
+			RcvBuf:       cfg.Ingest.RcvBuf,
+			RawBuffer:    cfg.Ingest.RawBuffer,
+			RowBuffer:    cfg.Ingest.RowBuffer,
+			ParseWorkers: cfg.Ingest.ParseWorkers,
+		}, log)
+		if err != nil {
+			return err
+		}
+
+		writer, err = analytics.NewWriter(ctx, db, pipeline.Rows(), analytics.WriterOptions{
+			FlushRows:     cfg.Analytics.FlushRows,
+			FlushInterval: cfg.Analytics.FlushInterval,
+			Retention:     retention,
+		}, log)
+		if err != nil {
+			pipeline.Close()
+			return err
+		}
+		// Consumer before producer.
+		go writer.Run()
+		pipeline.Start()
+		// From here on the Writer must be stopped before DuckDB closes: closing
+		// the socket ends the receive loop, which closes the row channel once the
+		// parse workers have drained, which makes the Writer flush and exit.
+		w := writer
+		stopIngest = func() {
+			pipeline.Close()
+			select {
+			case <-w.Stopped():
+			case <-time.After(shutdownDeadline):
+				log.Error("writer did not stop in time; the last rows may be lost")
+			}
+		}
+		querier = analytics.NewQuerier(db, writer.Partitions, cfg.Analytics.ReadPool, cfg.Analytics.QueryTimeout)
+		writerStats, ingestStats = writer.Stats, pipeline.Stats
+	}
+
+	g, gctx := errgroup.WithContext(ctx)
+
+	// The master key encrypts stored secrets. In a cluster the nodes share
+	// one, which is why a joining node replaces its own.
+	keyPath := filepath.Join(cfg.DataDir, "master.key")
+	box, err := secrets.Load(keyPath)
+	if err != nil {
+		stopIngest()
+		return err
+	}
+	certsDir := ""
+	if !cfg.Nginx.Disable {
+		certsDir = cfg.Nginx.ConfDir
+	}
+	node := cluster.New(cluster.Options{Store: st, Box: box, KeyPath: keyPath, ConfDir: certsDir, Software: version, Log: log})
+
+	var applier *nginx.Applier
+	var certs *acme.Manager
+	var svc *nginx.Service
+	if !cfg.Nginx.Disable {
+		applier, svc, err = startNginx(gctx, g, cfg, st, log, off != "")
+		if err != nil {
+			stopIngest()
+			return err
+		}
+		certs = acme.New(st, box, applier, acme.Options{
+			CertsDir:    filepath.Join(cfg.Nginx.ConfDir, "certs"),
+			SocketPath:  filepath.Join(cfg.RunDir, "acme.sock"),
+			PluginsDir:  cfg.PluginsDir,
+			SocketGroup: cfg.SocketGroup,
+			// In a cluster one node requests and renews certificates; a
+			// challenge that lands on another node is answered by asking it.
+			Active:            node.IssuesCertificates,
+			ChallengeFallback: node.FetchChallenge,
+		}, log)
+		g.Go(func() error { return certs.Run(gctx) })
+		node.BindCertificates(certs.Kick, certs.Challenge)
+		node.BindApply(func(ctx context.Context) {
+			if res, err := applier.Apply(ctx, 0); err != nil {
+				log.Error("apply after a configuration sync failed", "err", err)
+			} else if !res.OK() {
+				log.Warn("the configuration received from the cluster is not live on this node", "status", res.Status, "err", res.Error)
+			}
+		})
+	}
+	g.Go(func() error { return node.Run(gctx) })
+
+	ln, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		stopIngest()
+		return fmt.Errorf("listen %s: %w", cfg.Listen, err)
+	}
+	srv := &http.Server{
+		Handler: api.New(api.Deps{
+			Log:            log,
+			Version:        version,
+			UI:             web.FS(),
+			Store:          st,
+			Applier:        applier,
+			Cluster:        node,
+			ACME:           certs,
+			Service:        svc,
+			Logs:           nginx.Logs{Dir: cfg.Nginx.LogDir},
+			ConfDir:        cfg.Nginx.ConfDir,
+			AdminCertDir:   filepath.Join(cfg.Nginx.ConfDir, "certs", "admin"),
+			HTTPSPort:      cfg.Nginx.HTTPSPort,
+			StreamsEnabled: cfg.Nginx.Streams,
+			ReservedPorts:  ReservedPorts(cfg),
+			Querier:        querier,
+			AnalyticsOff:   off,
+			WriterStats:    writerStats,
+			IngestStats:    ingestStats,
+			Retention:      retention,
+		}),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		// Long-lived responses (the live status stream) end when ngmym stops,
+		// instead of holding the shutdown for its full grace period.
+		BaseContext: func(net.Listener) context.Context { return gctx },
+	}
+
+	if writer != nil {
+		g.Go(func() error {
+			return (&analytics.Retention{W: writer, Window: retention, Log: log}).Run(gctx)
+		})
+	}
+	g.Go(func() error { // expired sessions
+		t := time.NewTicker(time.Hour)
+		defer t.Stop()
+		for {
+			if err := st.DeleteExpiredSessions(gctx); err != nil && gctx.Err() == nil {
+				log.Warn("session cleanup failed", "err", err)
+			}
+			if err := st.PruneHistory(gctx); err != nil && gctx.Err() == nil {
+				log.Warn("pruning the activity log failed", "err", err)
+			}
+			select {
+			case <-gctx.Done():
+				return nil
+			case <-t.C:
+			}
+		}
+	})
+	g.Go(func() error {
+		if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+			return fmt.Errorf("http server: %w", err)
+		}
+		return nil
+	})
+	// nginx reaches the admin interface through a unix socket only its
+	// workers can open. Requests arriving there carry the visitor's address
+	// in a header nginx sets; on the TCP listener that header is not trusted.
+	var proxied *http.Server
+	if applier != nil {
+		sockPath := filepath.Join(cfg.RunDir, adminSocket)
+		uln, err := acme.ListenUnix(sockPath, cfg.SocketGroup)
+		if err != nil {
+			ln.Close()
+			stopIngest()
+			return fmt.Errorf("admin socket: %w", err)
+		}
+		proxied = &http.Server{
+			Handler: srv.Handler, ReadHeaderTimeout: srv.ReadHeaderTimeout, IdleTimeout: srv.IdleTimeout,
+			BaseContext: func(net.Listener) context.Context { return api.ThroughNginx(gctx) },
+		}
+		g.Go(func() error {
+			defer os.Remove(sockPath)
+			if err := proxied.Serve(uln); !errors.Is(err, http.ErrServerClosed) {
+				return fmt.Errorf("http server (admin socket): %w", err)
+			}
+			return nil
+		})
+	}
+	g.Go(func() error {
+		<-gctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), shutdownDeadline)
+		defer cancel()
+		if proxied != nil {
+			go func() {
+				if err := proxied.Shutdown(sctx); err != nil {
+					proxied.Close()
+				}
+			}()
+		}
+		if err := srv.Shutdown(sctx); err != nil {
+			srv.Close()
+		}
+		return nil
+	})
+	log.Info("ngmym started", "version", version, "listen", ln.Addr().String(),
+		"access_socket", cfg.AccessSocket(), "data_dir", cfg.DataDir, "nginx_managed", applier != nil, "analytics", off == "")
+
+	if applier != nil {
+		// Startup reconcile: make nginx serve what the database says. A
+		// failure is not fatal; the UI must stay reachable to fix it.
+		g.Go(func() error {
+			res, err := applier.Apply(gctx, 0)
+			switch {
+			case gctx.Err() != nil:
+			case err != nil:
+				log.Error("startup reconcile failed", "err", err)
+			case !res.OK():
+				log.Error("startup reconcile failed, nginx keeps its previous configuration", "status", res.Status, "err", res.Error)
+			default:
+				log.Info("nginx is in sync", "generation", res.Generation, "status", res.Status)
+			}
+			return nil
+		})
+	}
+
+	err = g.Wait() // HTTP, schedulers and the applier are down
+	stopIngest()
+	log.Info("ngmym stopped")
+	return err
+}
+
+// startNginx prepares the configuration tree and starts the Applier, and
+// nginx itself when ngmym supervises it.
+func startNginx(ctx context.Context, g *errgroup.Group, cfg config.Config, st *store.Store, log *slog.Logger, noAnalytics bool) (*nginx.Applier, *nginx.Service, error) {
+	n := cfg.Nginx
+	if err := nginx.PrepareDirs(n.ConfDir); err != nil {
+		return nil, nil, fmt.Errorf("nginx conf dir: %w", err)
+	}
+	applier := nginx.NewApplier(st, nginx.ApplierOptions{
+		Params: nginx.Params{
+			ConfDir: n.ConfDir, RunDir: cfg.RunDir, LogDir: n.LogDir, CacheDir: n.CacheDir, ProbeAddr: n.ProbeAddr,
+			HTTPPort: n.HTTPPort, HTTPSPort: n.HTTPSPort, ProbeListen: n.ProbeListen, WorkerGID: groupID(cfg.SocketGroup),
+			AdminUpstream: AdminUpstream(cfg.RunDir), AdminDefaultServer: n.AdminDefaultServer, AdminIPs: AdminIPs(),
+			IPv6: *n.IPv6, HTTP2Directive: n.HTTP2Directive, ACMEDefaultServer: n.ACMEDefaultServer,
+			NoAnalytics: noAnalytics,
+		},
+		Runner:    nginx.Runner{TestCmd: n.TestCmd, ReloadCmd: n.ReloadCmd},
+		BackupDir: cfg.BackupDir(),
+		ErrorLog:  n.ErrorLog,
+	}, log)
+	// The admin interface needs its self-signed certificate before the
+	// first render, and a fresh one when it nears expiry or the machine's
+	// addresses change.
+	adminCertDir := filepath.Join(n.ConfDir, "certs", "admin")
+	ensureAdminCert := func() bool {
+		a, ok := st.AdminSite(ctx)
+		if !ok {
+			return false
+		}
+		changed, err := selfsigned.Ensure(adminCertDir, a.FQDN, time.Now())
+		if err != nil {
+			log.Error("self-signed certificate for the admin interface", "err", err)
+		}
+		return changed
+	}
+	ensureAdminCert()
+	g.Go(func() error {
+		t := time.NewTicker(12 * time.Hour)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-t.C:
+				if ensureAdminCert() {
+					log.Info("renewed the admin interface's self-signed certificate")
+					applier.Reload(ctx)
+				}
+			}
+		}
+	})
+	// nginx cannot start or pass -t until the include target exists.
+	if err := applier.EnsureLive(ctx); err != nil {
+		return nil, nil, fmt.Errorf("initial nginx generation: %w", err)
+	}
+	svc := &nginx.Service{Supervise: n.Supervise, StartCmd: n.StartCmd, StopCmd: n.StopCmd, RestartCmd: n.RestartCmd, Probe: applier.Probe()}
+	if n.Supervise {
+		// In a container ngmym is the entrypoint and nginx its child. If nginx
+		// dies on its own, ngmym exits too so the runtime restarts both; a stop
+		// requested through the API is not a death.
+		if err := svc.Start(ctx); err != nil {
+			svc.Shutdown()
+			return nil, nil, err
+		}
+		log.Info("started nginx")
+		g.Go(func() error {
+			select {
+			case err := <-svc.Died():
+				return err
+			case <-ctx.Done():
+				svc.Shutdown()
+				return nil
+			}
+		})
+	}
+	g.Go(func() error { return applier.Run(ctx) })
+	return applier, svc, nil
+}
+
+// ensureSetupToken makes sure a first administrator can be created: while no
+// user exists, a one-time token must be stored. "ngmym install" stores one and
+// prints it; otherwise it is generated here and logged once.
+func ensureSetupToken(ctx context.Context, st *store.Store, log *slog.Logger) error {
+	n, err := st.CountUsers(ctx)
+	if err != nil || n > 0 {
+		return err
+	}
+	var existing string
+	if st.Setting(ctx, api.SetupTokenKey, &existing) == nil {
+		log.Warn("no administrator exists yet; finish setup with the token printed earlier, or run: ngmym user add --admin")
+		return nil
+	}
+	token, err := NewSetupToken(ctx, st)
+	if err != nil {
+		return err
+	}
+	log.Warn("no administrator exists yet; create one with this one-time setup token", "setup_token", token)
+	return nil
+}
+
+// NewSetupToken stores a fresh setup token and returns it.
+func NewSetupToken(ctx context.Context, st *store.Store) (string, error) {
+	token, hash, err := auth.NewToken("setup_")
+	if err != nil {
+		return "", err
+	}
+	return token, st.SetSetting(ctx, api.SetupTokenKey, hex.EncodeToString(hash))
+}
+
+// Lock takes an exclusive flock so two processes never share a data dir.
+func Lock(path string) (unlock func(), err error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("lock file: %w", err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("%s is locked: another ngmym is using this data directory", path)
+	}
+	return func() { f.Close() }, nil
+}
+
+// groupID resolves a group name or numeric id; 0 when unset or unknown.
+func groupID(name string) int {
+	if name == "" {
+		return 0
+	}
+	if n, err := strconv.Atoi(name); err == nil {
+		return n
+	}
+	g, err := user.LookupGroup(name)
+	if err != nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(g.Gid)
+	return n
+}
+
+// ReservedPorts are the ports a TCP/UDP stream must not take over.
+func ReservedPorts(cfg config.Config) []int {
+	out := []int{cfg.Nginx.HTTPPort, cfg.Nginx.HTTPSPort}
+	for _, addr := range []string{cfg.Listen, cfg.Nginx.ProbeAddr} {
+		if _, port, err := net.SplitHostPort(addr); err == nil {
+			if n, err := strconv.Atoi(port); err == nil {
+				out = append(out, n)
+			}
+		}
+	}
+	return out
+}
+
+const adminSocket = "admin.sock"
+
+// AdminUpstream is where nginx reaches ngmym: a unix socket in the run
+// directory, in the form nginx's proxy_pass takes.
+func AdminUpstream(runDir string) string {
+	return "unix:" + filepath.Join(runDir, adminSocket)
+}
+
+// AdminIPs are this machine's IPv4 addresses, as names for the admin server.
+func AdminIPs() []string {
+	var out []string
+	for _, ip := range selfsigned.LocalIPs() {
+		if v4 := ip.To4(); v4 != nil {
+			out = append(out, v4.String())
+		}
+	}
+	return out
+}
+
+// HasAVX reports whether this CPU can run the bundled analytics database
+// (DuckDB's prebuilt library for amd64 uses AVX instructions and dies with
+// "illegal instruction" without them). NGMYM_ASSUME_NO_AVX=1 makes it answer
+// no, to try the behaviour on a machine that has AVX.
+//
+// In practice a binary that contains DuckDB does not get this far on such a
+// CPU: the library runs AVX instructions while the program is being loaded.
+// The build without analytics ("make lite") is the one for those machines.
+func HasAVX() bool {
+	if os.Getenv("NGMYM_ASSUME_NO_AVX") == "1" {
+		return false
+	}
+	return runtime.GOARCH != "amd64" || cpu.X86.HasAVX
+}
+
+// AnalyticsOff returns why analytics are off, or "" when they are on.
+func AnalyticsOff(cfg config.Config) string {
+	switch {
+	case !analytics.Available:
+		return "this is the build of ngmym without analytics (for CPUs without AVX)"
+	case cfg.Analytics.Disable:
+		return "switched off in the configuration (analytics.disable)"
+	case !HasAVX():
+		return "this CPU does not support AVX, which the analytics database needs"
+	}
+	return ""
+}

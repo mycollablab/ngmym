@@ -1,0 +1,38 @@
+[Unit]
+Description=ngmym - nginx manager and traffic analytics
+After=network.target nginx.service
+
+[Service]
+Type=simple
+User={{.User}}
+Group={{.Group}}
+ExecStart={{.Binary}} serve --config {{.Config}}
+Restart=on-failure
+RestartSec=2
+# /run/ngmym holds the access log socket. ngmym hands it to the nginx worker
+# group itself at startup.
+RuntimeDirectory=ngmym
+RuntimeDirectoryMode=0750
+LimitNOFILE=65536
+{{- if .Light}}
+# A private /tmp and read-only control groups. These do not interfere with
+# calling nginx through sudo; the installer checked that this host's systemd
+# can provide them.
+PrivateTmp=yes
+ProtectControlGroups=yes
+{{- end}}
+{{- if .Sandbox}}
+# Sandboxing. Left out when ngmym runs as a dedicated user (it calls nginx
+# through sudo, which these options would break) and inside containers
+# (where the mount namespaces they need are often unavailable).
+# "nginx -t" opens the log files of every site and creates cache
+# directories, so the usual places for those stay writable. A site of yours
+# that logs somewhere else needs its directory added here.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths={{.ConfDir}} {{.DataDir}} /run -{{.LogDir}} -{{.CacheDir}} -/var/log -/var/lib/nginx -/var/cache/nginx
+{{- end}}
+
+[Install]
+WantedBy=multi-user.target

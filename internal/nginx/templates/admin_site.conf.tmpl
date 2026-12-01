@@ -1,0 +1,62 @@
+# Managed by ngmym. The admin interface itself, HTTPS only.
+server {
+    listen {{.Site.Port}} ssl{{if not .P.HTTP2Directive}} http2{{end}}{{if .P.AdminDefaultServer}} default_server{{end}};
+{{- if .P.IPv6}}
+    listen [::]:{{.Site.Port}} ssl{{if not .P.HTTP2Directive}} http2{{end}}{{if .P.AdminDefaultServer}} default_server{{end}};
+{{- end}}
+{{- if .P.HTTP2Directive}}
+    http2 on;
+{{- end}}
+    # By name, and by any address of this machine.
+    server_name {{.Site.FQDN}}{{range .IPs}} {{.}}{{end}};
+    ssl_certificate     {{.CertDir}}/fullchain.pem;
+    ssl_certificate_key {{.CertDir}}/privkey.pem;
+    ssl_protocols {{.Global.Protocols}};
+{{- if .Global.HideVersion}}
+    server_tokens off;
+{{- end}}
+    ssl_session_cache shared:ngmym_ssl:10m;
+    ssl_session_timeout 1d;
+    ssl_session_tickets off;
+
+    access_log off;
+    client_max_body_size 8m;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+
+    # Messages between the nodes of a cluster carry the whole configuration,
+    # certificates included, so they may be larger than a browser's requests.
+    location = /cluster/v1/rpc {
+        client_max_body_size 64m;
+        proxy_pass http://{{.P.AdminUpstream}};
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header Connection "";
+        proxy_request_buffering off;
+    }
+
+    location / {
+        proxy_pass http://{{.P.AdminUpstream}};
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Connection "";
+        # The live status page is a long-lived stream.
+        proxy_buffering off;
+        proxy_read_timeout 1h;
+    }
+}
+{{- if .PlainRedirect}}
+# Plain HTTP for the admin name: certificate challenges, everything else to HTTPS.
+server {
+    listen {{.P.HTTPPort}};
+{{- if .P.IPv6}}
+    listen [::]:{{.P.HTTPPort}};
+{{- end}}
+    server_name {{.Site.FQDN}};
+    access_log off;
+{{template "acme" .}}
+    location / { return 301 https://$host{{if ne .Site.Port 443}}:{{.Site.Port}}{{end}}$request_uri; }
+}
+{{- end}}

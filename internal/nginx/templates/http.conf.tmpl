@@ -1,0 +1,39 @@
+# Managed by ngmym. Do not edit: this file is regenerated on every apply.
+# Requests are {{if .NoAnalytics}}not recorded (analytics are off){{else}}recorded for analytics through ngmym's log socket{{end}}.
+
+# The fields that can be long (URL, referer, user agent) come last: if a line
+# is ever cut off on its way to ngmym, only one of them is shortened and ngmym
+# recovers the rest.
+log_format ngmym_json escape=json
+  '{"t":$msec,"h":"$ngmym_host_id","host":"$host","ip":"$remote_addr",'
+  '"m":"$request_method","p":"$server_protocol","sch":"$scheme",'
+  '"s":$status,"bs":$bytes_sent,"bbs":$body_bytes_sent,"rl":$request_length,'
+  '"rt":$request_time,"ut":"$upstream_response_time","us":"$upstream_status",'
+  '"ua_addr":"$upstream_addr","cs":"$upstream_cache_status","tls":"$ssl_protocol",'
+  '"rid":"$request_id","u":"$request_uri","ref":"$http_referer","ua":"$http_user_agent"}';
+
+map $http_upgrade $ngmym_connection_upgrade {
+    default upgrade;
+    ''      '';
+}
+{{if .Caching}}
+proxy_cache_path {{.CacheDir}} levels=1:2 keys_zone=ngmym_cache:10m max_size=1g inactive=60m use_temp_path=off;
+{{end}}
+include {{.Live}}/probe.conf;
+{{if .ACMEDefaultServer}}
+server {
+    listen {{.HTTPPort}} default_server;
+{{- if .IPv6}}
+    listen [::]:{{.HTTPPort}} default_server;
+{{- end}}
+    server_name _;
+    access_log off;
+{{- if .HideVersion}}
+    server_tokens off;
+{{- end}}
+    location ^~ /.well-known/acme-challenge/ { proxy_pass http://unix:{{.RunDir}}/acme.sock; }
+    include {{.Live}}/errors.conf;
+    location / { return 444; }
+}
+{{end}}
+include {{.Live}}/hosts/*.conf;

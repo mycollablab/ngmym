@@ -1,0 +1,13 @@
+# Managed by ngmym. 404 host {{.Host.ID}}: answers "not found" for its domains.
+server {
+{{template "listen" .}}
+    server_name {{join .Host.Domains " "}};
+
+    set $ngmym_host_id 0;
+    access_log {{.P.Syslog}};
+    include {{.P.Live}}/errors.conf;
+
+{{template "acme" .}}
+
+    location / { return 404; }
+}
