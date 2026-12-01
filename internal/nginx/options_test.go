@@ -174,10 +174,20 @@ func TestRequestAndSecurityOptions(t *testing.T) {
 	if _, _, hdr := e.request("GET", "b.example.com", "/big", nil, map[string]string{"Accept-Encoding": "gzip"}); hdr.Get("Content-Encoding") != "" {
 		t.Errorf("gzip turned off on the host but still compressed")
 	}
-	// Response timeout: 1 s on b, nginx's 60 s on a.
-	start := time.Now()
-	if code, _, _ := e.request("GET", "b.example.com", "/slow", nil, nil); code != 504 || time.Since(start) > 2400*time.Millisecond {
-		t.Errorf("read timeout of 1 s: %d after %v, want 504 after about 1 s", code, time.Since(start))
+	// Response timeout: 1 s on b, nginx's 60 s on a. (Tried a few times: for
+	// a moment after a reload an old worker, without the timeout, can still
+	// take one more connection even after a new worker has answered.)
+	var code int
+	var took time.Duration
+	for attempt := 0; attempt < 4; attempt++ {
+		start := time.Now()
+		code, _, _ = e.request("GET", "b.example.com", "/slow", nil, nil)
+		if took = time.Since(start); code == 504 && took <= 2400*time.Millisecond {
+			break
+		}
+	}
+	if code != 504 || took > 2400*time.Millisecond {
+		t.Errorf("read timeout of 1 s: %d after %v, want 504 after about 1 s", code, took)
 	}
 	if code, _, _ := e.request("GET", "a.example.com", "/slow", nil, nil); code != 200 {
 		t.Errorf("slow backend without a timeout override: %d", code)
