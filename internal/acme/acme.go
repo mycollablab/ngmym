@@ -634,6 +634,10 @@ func (m *Manager) issue(ctx context.Context, c store.Certificate) error {
 					// let the certificate authority judge.
 					m.log.Warn("not checking the DNS challenge record from this server before validation", "reason", why, "wait", blindWait, "certificate", c.ID)
 					opts = []dns01.ChallengeOption{dns01.PropagationWait(blindWait, true)}
+				} else {
+					opts = []dns01.ChallengeOption{dns01.WrapPreCheck(patientCheck(checkGrace, time.Now, func(fqdn string, lastErr error) {
+						m.log.Warn("the DNS challenge record is not visible from this server; asking the certificate authority anyway", "record", fqdn, "after", checkGrace, "last_error", lastErr, "certificate", c.ID)
+					}))}
 				}
 			}
 			err = client.Challenge.SetDNS01Provider(provider, opts...)
