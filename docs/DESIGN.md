@@ -2,7 +2,7 @@
 
 This is the design document. It began as the plan, written before any code, and has been kept current since: sections 1 to 11 describe how ngmym is built, section 12 is the log of what was built and of every decision that departed from or added to the plan, and section 13 lists risks. Where an early section and the log disagree, the log is newer and wins.
 
-Name: **ngmym**, pronounced "n-mim" (binary `ngmym`, data dir `/var/lib/ngmym`, runtime dir `/run/ngmym`). The letters come from "NGinx Monitor y Manager"; that phrase is a side note, not the product name. Until 2026-12-01 the working name was `ngm`, and every path, variable and identifier was renamed with it.
+Name: **ngmym**, pronounced /ˈŋiː.mɪm/ (binary `ngmym`, data dir `/var/lib/ngmym`, runtime dir `/run/ngmym`). The letters come from "NGinx Monitor y Manager"; that phrase is a side note, not the product name. Until 2026-12-01 the working name was `ngm`, and every path, variable and identifier was renamed with it.
 
 ---
 

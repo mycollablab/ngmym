@@ -25,6 +25,12 @@ updates:
     groups:
       web-minor-and-patch:
         update-types: [minor, patch]
+    # Major versions of the build tools (Vite, TypeScript, the Svelte plugin)
+    # change together and need a deliberate upgrade, not one pull request
+    # each. Security fixes are still proposed whatever the version.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: /

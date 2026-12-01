@@ -13,3 +13,7 @@ master.key
 .DS_Store
 .idea/
 .vscode/
+
+# binaries built in place by "go build ./cmd/..."
+/ngmym
+/ngmym-lite

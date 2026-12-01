@@ -67,7 +67,7 @@
 {:else}
   <div class="shell">
     <nav aria-label="Main">
-      <div class="brand" title='ngmym, pronounced "n-mim": NGinx Monitor y Manager'>
+      <div class="brand" title='ngmym /ˈŋiː.mɪm/, from "NGinx Monitor y Manager"'>
         <span class="logo" aria-hidden="true">N</span>
         <span>ngmym</span>
       </div>

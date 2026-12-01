@@ -29,7 +29,7 @@ import (
 
 var version = "dev" // set with -ldflags "-X main.version=..."
 
-const usage = `ngmym ("n-mim": NGinx Monitor y Manager) manages nginx and shows its traffic.
+const usage = `ngmym (/ˈŋiː.mɪm/, from "NGinx Monitor y Manager") manages nginx and shows its traffic.
 
 usage: ngmym <command> [flags]
 
