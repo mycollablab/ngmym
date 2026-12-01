@@ -177,17 +177,17 @@ func TestRequestAndSecurityOptions(t *testing.T) {
 	// Response timeout: 1 s on b, nginx's 60 s on a. (Tried a few times: for
 	// a moment after a reload an old worker, without the timeout, can still
 	// take one more connection even after a new worker has answered.)
-	var code int
+	var slowCode int
 	var took time.Duration
 	for attempt := 0; attempt < 4; attempt++ {
 		start := time.Now()
-		code, _, _ = e.request("GET", "b.example.com", "/slow", nil, nil)
-		if took = time.Since(start); code == 504 && took <= 2400*time.Millisecond {
+		slowCode, _, _ = e.request("GET", "b.example.com", "/slow", nil, nil)
+		if took = time.Since(start); slowCode == 504 && took <= 2400*time.Millisecond {
 			break
 		}
 	}
-	if code != 504 || took > 2400*time.Millisecond {
-		t.Errorf("read timeout of 1 s: %d after %v, want 504 after about 1 s", code, took)
+	if slowCode != 504 || took > 2400*time.Millisecond {
+		t.Errorf("read timeout of 1 s: %d after %v, want 504 after about 1 s", slowCode, took)
 	}
 	if code, _, _ := e.request("GET", "a.example.com", "/slow", nil, nil); code != 200 {
 		t.Errorf("slow backend without a timeout override: %d", code)
