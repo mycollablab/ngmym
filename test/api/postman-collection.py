@@ -117,7 +117,7 @@ folders = [
     req("Time series", "GET", "/api/analytics/timeseries", query=[Q("metric", "requests", "requests, bytes, p95 or errors")] + RANGE),
     req("Status codes", "GET", "/api/analytics/status", query=RANGE),
     req("Response times", "GET", "/api/analytics/latency", query=RANGE),
-    req("Top", "GET", "/api/analytics/top", query=[Q("dim", "path", "path, host, client_ip, user_agent, referer or upstream_addr"), Q("limit", 20, "1 to 100")] + RANGE),
+    req("Top", "GET", "/api/analytics/top", query=[Q("dim", "path", "path, host, proxy_host (the id of the proxy host that handled the request), client_ip, user_agent, referer or upstream_addr"), Q("limit", 20, "1 to 100")] + RANGE),
     req("Request log", "GET", "/api/analytics/requests", "Newest first. Pass the answer's next value as before to get the following page.", query=[Q("limit", 100, "1 to 1000"), Q("before", "", "", True)] + RANGE),
     req("Host health", "GET", "/api/analytics/host-health", "How the most recent requests of each host went: sampled (how many were looked at), down (answered 502 or 504), errors_5xx and the time of the last one. The web interface shows a host as failing when more than half are down, and as down above 95%.",
         query=[Q("sample", 20, "How many recent requests per host, 1 to 1000."), Q("from", "-1h", "How far back recent reaches. Default -1h."), Q("nodes", "all", "In a cluster: combine what these nodes saw.", True)]),

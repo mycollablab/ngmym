@@ -355,6 +355,10 @@ var dimExprs = map[string]string{
 	"user_agent":    "user_agent",
 	"referer":       "referer",
 	"upstream_addr": "upstream_addr",
+	// The proxy host a request was handled by, as its id: one row per host
+	// however many domain names it answers to. Redirection and 404 hosts
+	// share id 0.
+	"proxy_host": "CAST(host_id AS VARCHAR)",
 }
 
 type TopRow struct {

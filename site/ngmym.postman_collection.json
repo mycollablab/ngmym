@@ -2335,7 +2335,7 @@
         {
          "key": "dim",
          "value": "path",
-         "description": "path, host, client_ip, user_agent, referer or upstream_addr"
+         "description": "path, host, proxy_host (the id of the proxy host that handled the request), client_ip, user_agent, referer or upstream_addr"
         },
         {
          "key": "limit",

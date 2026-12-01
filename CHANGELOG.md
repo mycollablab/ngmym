@@ -5,6 +5,11 @@ binaries are attached to each release.
 
 ## Unreleased
 
+- The analytics page opens with "Traffic by proxy host": each host's share
+  of the requests in view, with its request count, data sent and 95th
+  percentile response time. Click a host to filter the whole page to it;
+  the table keeps showing every host so the shares stay comparable. The
+  API offers the same grouping as the `proxy_host` dimension of "top".
 - Proxy hosts show a live state, refreshed every ten seconds, from the last
   20 requests each host received in the past hour. A request answered 502
   or 504 means nginx could not reach the backend or got no answer. Green
