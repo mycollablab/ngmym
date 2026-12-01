@@ -5,6 +5,15 @@ binaries are attached to each release.
 
 ## Unreleased
 
+- The admin interface answers private networks only by default: 10.0.0.0/8,
+  172.16.0.0/12, 192.168.0.0/16 (and fc00::/7), plus the server itself.
+  Everyone else gets 403 from nginx. The rule is an ordinary access list
+  named "Private networks", created automatically; change it, pick another
+  list or open the interface under Settings, or at install time with
+  `--admin-access open`.
+  **On upgrade this applies to existing installs too.** If you manage ngmym
+  from a public address, run `sudo ngmym admin-access open` on the server
+  and restart ngmym, then narrow it to your own networks.
 - The installer responds to Ctrl+C. At any question it stops at once and
   changes nothing; during the installation it rolls back what it had done.
   Before, Ctrl+C at a question was ignored.

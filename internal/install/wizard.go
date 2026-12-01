@@ -275,8 +275,20 @@ func (in *installer) stepAdminSite() error {
 	site := in.site()
 	if old, ok := st.AdminSite(in.ctx); ok {
 		site.CertificateID = old.CertificateID // keep a certificate assigned later
+		site.AccessListID, site.Open = old.AccessListID, old.Open
+	}
+	// Who may reach it: private networks unless told otherwise. A re-run
+	// without the flag keeps what is set.
+	switch in.opt.AdminAccess {
+	case "open":
+		site.AccessListID, site.Open = nil, true
+	case "private":
+		site.AccessListID, site.Open = nil, false
 	}
 	if err := st.SetAdminSite(in.ctx, site); err != nil {
+		return err
+	}
+	if err := st.EnsureAdminAccess(in.ctx); err != nil {
 		return err
 	}
 	changed, err := selfsigned.Ensure(in.adminCertDir(), in.opt.FQDN, time.Now())

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { get, post, put, del, errorText, type User } from '../lib/api';
+  import { get, post, put, del, errorText, type User, type AccessList } from '../lib/api';
   import { auth, toast, features, cluster } from '../lib/state.svelte';
   import { dateTime, date } from '../lib/format';
   import Modal from '../components/Modal.svelte';
@@ -104,15 +104,24 @@
 
   // ---- how the admin interface itself is published ----
   interface AdminSite { published: boolean; fqdn: string; port: number; certificate_id: number | null; url?: string;
+    access_list_id: number | null; open: boolean; allowed: string[];
     self_signed_fingerprint?: string; self_signed_expires?: number; apply?: { status: string; error?: string } | null }
   interface CertOption { id: number; name: string; status: string; domains: string[] }
   let site = $state<AdminSite | null>(null);
   let siteCerts = $state<CertOption[]>([]);
+  let siteLists = $state<AccessList[]>([]);
+  // 0 stands for "any address" in the select.
+  let siteReach = $state(0);
   let siteError = $state('');
   let siteSaving = $state(false);
   async function loadSite() {
     try {
-      [site, siteCerts] = await Promise.all([get<AdminSite>('/api/v1/admin-site'), get<CertOption[]>('/api/v1/certificates')]);
+      [site, siteCerts, siteLists] = await Promise.all([
+        get<AdminSite>('/api/v1/admin-site'),
+        get<CertOption[]>('/api/v1/certificates'),
+        get<AccessList[]>('/api/v1/access-lists').catch(() => [] as AccessList[])
+      ]);
+      siteReach = site.open ? 0 : (site.access_list_id ?? 0);
     } catch {
       /* the section stays hidden */
     }
@@ -126,13 +135,15 @@
     siteSaving = true;
     siteError = '';
     try {
-      const res = await put<AdminSite>('/api/v1/admin-site', { fqdn: site.fqdn, port: Number(site.port), certificate_id: site.certificate_id || null });
+      const res = await put<AdminSite>('/api/v1/admin-site', { fqdn: site.fqdn, port: Number(site.port), certificate_id: site.certificate_id || null,
+        open: siteReach === 0, access_list_id: siteReach || null });
       if (res.apply && res.apply.status !== 'applied' && res.apply.status !== 'unchanged') {
         siteError = `Saved, but not live: ${res.apply.error ?? res.apply.status}`;
       } else {
         toast(moving ? `Saved. The admin interface is now at ${res.url}` : 'Saved.');
       }
       site = { ...res, apply: null };
+      siteReach = res.open ? 0 : (res.access_list_id ?? 0);
     } catch (err) {
       siteError = errorText(err);
     } finally {
@@ -243,6 +254,24 @@
           </select>
         </label>
       </div>
+      <label class="field">Reachable from
+        <select bind:value={siteReach} disabled={!admin}>
+          {#each siteLists.filter((l) => l.rules.length > 0 || l.id === site?.access_list_id) as l}
+            <option value={l.id}>{l.name} ({l.rules.filter((r) => r.action === 'allow').map((r) => r.cidr).join(', ')})</option>
+          {/each}
+          <option value={0}>Any address</option>
+        </select>
+      </label>
+      <p class="hint">
+        {#if siteReach === 0}
+          Any address that can reach this server can open the sign-in page. Consider limiting it to the networks you manage from.
+        {:else}
+          Only the allowed addresses of the chosen access list, and this server itself, get an answer; everyone else gets 403.
+          The list's logins are not used here. Edit the addresses on the <a href="#/access-lists">Access lists</a> page.
+          A change that would shut out the address you are on is refused. Locked out anyway? On the server:
+          <span class="mono">sudo ngmym admin-access private</span> (or <span class="mono">open</span>).
+        {/if}
+      </p>
       {#if site.certificate_id == null && site.self_signed_fingerprint}
         <p class="hint">The self-signed certificate makes browsers warn. Its SHA-256 fingerprint is
           <span class="mono" style="word-break:break-all">{site.self_signed_fingerprint}</span>, valid until {date(site.self_signed_expires)};

@@ -19,6 +19,16 @@ server {
     ssl_session_timeout 1d;
     ssl_session_tickets off;
 
+{{- if .Allow}}
+
+    # Who may reach the admin interface: this machine, and these addresses.
+    allow 127.0.0.0/8;
+    allow ::1;
+{{- range .Allow}}
+    {{.Action}} {{.CIDR}};
+{{- end}}
+{{- end}}
+
     access_log off;
     client_max_body_size 8m;
     add_header Strict-Transport-Security "max-age=31536000" always;
@@ -26,6 +36,9 @@ server {
     # Messages between the nodes of a cluster carry the whole configuration,
     # certificates included, so they may be larger than a browser's requests.
     location = /cluster/v1/rpc {
+        # Other nodes may be anywhere; what they send is authenticated and
+        # encrypted with the cluster's key, and anything else is refused.
+        allow all;
         client_max_body_size 64m;
         proxy_pass http://{{.P.AdminUpstream}};
         proxy_http_version 1.1;

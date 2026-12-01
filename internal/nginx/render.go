@@ -495,7 +495,9 @@ func Render(p Params, cfg store.Config) (Files, error) {
 				IPs           []string
 				PlainRedirect bool
 				Global        tlsData
-			}{p, *a, certDir, ips, net.ParseIP(a.FQDN) == nil, tlsData{}.global(cfg.Defaults)}); err != nil {
+				// Allow: the address rules that guard the interface; nil = open.
+				Allow []store.AccessRule
+			}{p, *a, certDir, ips, net.ParseIP(a.FQDN) == nil, tlsData{}.global(cfg.Defaults), store.AdminRules(*a, cfg.AccessLists)}); err != nil {
 				return nil, err
 			}
 		}

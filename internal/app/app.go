@@ -365,6 +365,11 @@ func startNginx(ctx context.Context, g *errgroup.Group, cfg config.Config, st *s
 			}
 		}
 	})
+	// An admin interface nobody has decided about is limited to private
+	// networks (also after an upgrade from a version that had no such rule).
+	if err := st.EnsureAdminAccess(ctx); err != nil {
+		log.Error("could not set the default access restriction of the admin interface", "err", err)
+	}
 	// nginx cannot start or pass -t until the include target exists.
 	if err := applier.EnsureLive(ctx); err != nil {
 		return nil, nil, fmt.Errorf("initial nginx generation: %w", err)

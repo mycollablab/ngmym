@@ -64,6 +64,7 @@ type Options struct {
 	AdminPassword     string // from NGMYM_ADMIN_PASSWORD for unattended installs; otherwise asked or generated
 	FQDN              string // name of the admin interface (asked when empty)
 	Port              int    // HTTPS port of the admin interface (default 443)
+	AdminAccess       string // "private" (default) or "open": who may reach the admin interface; "" keeps what a previous run chose
 	Analytics         string // "yes" or "no": record traffic analytics; "" asks (or keeps what a previous run chose)
 	ACMEDefaultServer bool
 	NoSystemd         bool
@@ -158,6 +159,9 @@ func Run(ctx context.Context, opt Options) error {
 	in := &installer{ctx: ctx, opt: opt}
 	if opt.Mode != "include" {
 		return errors.New("only --mode include is implemented so far")
+	}
+	if a := opt.AdminAccess; a != "" && a != "private" && a != "open" {
+		return errors.New("--admin-access must be private or open")
 	}
 	if opt.RunAs != serviceUser && opt.RunAs != "root" {
 		return errors.New("--run-as must be ngmym or root")
@@ -285,6 +289,12 @@ func (in *installer) printPlan(useSystemd bool) {
 	}
 	in.say("  - create %s, %s and %s", o.ConfDir, o.DataDir, configPath)
 	in.say("  - publish the admin interface at %s (HTTPS only, self-signed certificate)", in.siteURL(o.FQDN))
+	switch o.AdminAccess {
+	case "open":
+		in.say("  - let any address reach the admin interface, as asked (--admin-access open)")
+	default:
+		in.say("  - limit the admin interface to private networks (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16) and this server itself")
+	}
 	if !in.adminDefault {
 		in.say("    note: %s already declares the default server for port %d, so by IP address the\n    interface answers on this machine's own addresses only", f.DefaultServers[o.Port], o.Port)
 	}
@@ -1156,6 +1166,11 @@ func (in *installer) groups() []string {
 func (in *installer) report(useSystemd bool) {
 	o := in.opt
 	in.say("\nngmym is installed.\n")
+	if o.AdminAccess != "open" {
+		in.say("  The admin interface answers private networks only (10.0.0.0/8, 172.16.0.0/12,")
+		in.say("  192.168.0.0/16) and this server itself. Change that under Settings, or on this")
+		in.say("  server with: sudo ngmym admin-access open\n")
+	}
 	if !in.analytics {
 		in.say("  Traffic analytics are off: %s.", in.analyticsWhy)
 		in.say("  ngmym manages nginx; the Analytics and Requests pages are not shown.\n")
