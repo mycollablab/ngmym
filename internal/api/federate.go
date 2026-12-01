@@ -347,7 +347,7 @@ func mergeObject(parts []part, first map[string]any, top bool) any {
 				out[key] = nil // recomputed below
 			case lk == "stepseconds" || lk == "step_seconds" || lk == "t" || lk == "status":
 				out[key] = v0
-			case lk == "lastflushms" || lk == "last_flush_ms":
+			case lk == "lastflushms" || lk == "last_flush_ms" || lk == "last":
 				out[key] = maxOf(vals)
 			default:
 				out[key] = sumOf(vals)
@@ -434,6 +434,9 @@ func mergeList(parts []part) any {
 		return mergeKeyed(parts, "key", true)
 	case has(sample, "status") && has(sample, "count"):
 		return mergeKeyed(parts, "status", false)
+	case has(sample, "host_id") && has(sample, "sampled"):
+		// Host health: each node's recent requests add up; no list is cut.
+		return mergeKeyed(parts, "host_id", false)
 	default:
 		// Things that are the same on every node (the host list).
 		return parts[0].v
@@ -520,7 +523,13 @@ func mergeKeyed(parts []part, key string, cut bool) any {
 		n, _ := num(m["count"])
 		return n
 	}
-	if key == "status" {
+	if key == "host_id" {
+		sort.SliceStable(out, func(i, j int) bool {
+			a, _ := num(out[i].(map[string]any)["host_id"])
+			b, _ := num(out[j].(map[string]any)["host_id"])
+			return a < b
+		})
+	} else if key == "status" {
 		sort.SliceStable(out, func(i, j int) bool {
 			a, _ := num(out[i].(map[string]any)["status"])
 			b, _ := num(out[j].(map[string]any)["status"])

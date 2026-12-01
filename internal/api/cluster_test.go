@@ -304,3 +304,33 @@ func TestCombineAnalytics(t *testing.T) {
 }
 
 func jsonNumber(n int64) string { b, _ := json.Marshal(n); return string(b) }
+
+// Host health from several nodes: each node's recent requests add up, the
+// newest request wins, and no host is dropped.
+func TestCombineHostHealth(t *testing.T) {
+	a := `{"hosts":[{"host_id":1,"sampled":20,"down":20,"errors_5xx":20,"last":1000},{"host_id":2,"sampled":20,"down":0,"errors_5xx":1,"last":900}]}`
+	b := `{"hosts":[{"host_id":3,"sampled":5,"down":0,"errors_5xx":0,"last":800},{"host_id":4,"sampled":2,"down":2,"errors_5xx":2,"last":700},{"host_id":1,"sampled":20,"down":0,"errors_5xx":0,"last":1200}]}`
+	out := combine(false, []*nodeAnswer{{id: "a", name: "alpha", status: 200, body: []byte(a)}, {id: "b", name: "beta", status: 200, body: []byte(b)}})
+	blob, _ := json.Marshal(out)
+	var got struct {
+		Hosts []struct {
+			HostID        int64 `json:"host_id"`
+			Sampled, Down int64
+			Last          int64
+			Errors5x      int64 `json:"errors_5xx"`
+		}
+		Nodes []nodeReport
+	}
+	if err := json.Unmarshal(blob, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Hosts) != 4 || len(got.Nodes) != 2 {
+		t.Fatalf("combined: %s", blob)
+	}
+	if h := got.Hosts[0]; h.HostID != 1 || h.Sampled != 40 || h.Down != 20 || h.Errors5x != 20 || h.Last != 1200 {
+		t.Errorf("host 1: %+v", h)
+	}
+	if h := got.Hosts[3]; h.HostID != 4 || h.Sampled != 2 || h.Down != 2 {
+		t.Errorf("host 4: %+v", h)
+	}
+}

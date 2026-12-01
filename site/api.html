@@ -30,7 +30,7 @@
     <a class="btn primary" href="ngmym.postman_collection.json" download>Download the Postman collection</a>
     <a class="btn" href="#reference">Endpoint reference</a>
   </div>
-  <p class="note left">87 requests with example bodies. Import the file in Postman, then set the collection variables <code>base_url</code> and <code>token</code>.</p>
+  <p class="note left">88 requests with example bodies. Import the file in Postman, then set the collection variables <code>base_url</code> and <code>token</code>.</p>
 </section>
 
 <section id="auth">
@@ -215,6 +215,7 @@
 <tr><td class="ep"><span class="m get">GET</span><code>/api/analytics/latency</code></td><td><b>Response times</b></td><td class="lv">analytics</td></tr>
 <tr><td class="ep"><span class="m get">GET</span><code>/api/analytics/top</code></td><td><b>Top</b></td><td class="lv">analytics</td></tr>
 <tr><td class="ep"><span class="m get">GET</span><code>/api/analytics/requests</code></td><td><b>Request log</b> Newest first. Pass the answer&#x27;s next value as before to get the following page.</td><td class="lv">analytics</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/analytics/host-health</code></td><td><b>Host health</b> How the most recent requests of each host went: how many were looked at, how many were answered 502 or 504, and when the last one came. Behind the live state on the proxy hosts page.</td><td class="lv">analytics</td></tr>
 <tr><td class="ep"><span class="m get">GET</span><code>/api/analytics/ingest</code></td><td><b>Ingest health</b> How many log lines arrived, were stored or were lost.</td><td class="lv">analytics</td></tr>
 <tr><td class="ep"><span class="m post">POST</span><code>/api/graphql</code></td><td><b>GraphQL query</b> Several questions in one request. The schema is at /api/graphql/schema.</td><td class="lv">analytics</td></tr>
 <tr><td class="ep"><span class="m get">GET</span><code>/api/graphql/schema</code></td><td><b>GraphQL schema</b></td><td class="lv">analytics</td></tr>

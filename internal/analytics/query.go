@@ -390,6 +390,37 @@ func (q *Querier) Top(ctx context.Context, f Filter, dim string, limit int) ([]T
 	return out, err
 }
 
+// ---- host health ----
+
+// HostHealth says how the most recent requests of one host went.
+type HostHealth struct {
+	HostID   uint32 `json:"host_id"`
+	Sampled  int64  `json:"sampled"`    // requests looked at: the most recent ones, at most the sample size
+	Down     int64  `json:"down"`       // of those, answered 502 or 504: the backend could not be reached or did not answer
+	Errors5x int64  `json:"errors_5xx"` // of those, any 5xx
+	Last     int64  `json:"last"`       // time of the newest request, unix seconds
+}
+
+// HostHealth looks at the last sample requests of every host inside the
+// filter's range. Hosts without a request in the range are left out.
+func (q *Querier) HostHealth(ctx context.Context, f Filter, sample int) ([]HostHealth, error) {
+	out := []HostHealth{}
+	err := q.run(ctx, f, func(src string) string {
+		return `SELECT host_id, count(*), count(*) FILTER (WHERE status IN (502, 504)), count(*) FILTER (WHERE status >= 500),
+			epoch(max(ts))::BIGINT
+			FROM (SELECT host_id, status, ts, row_number() OVER (PARTITION BY host_id ORDER BY ts DESC) AS rn` + src + `)
+			WHERE rn <= ? GROUP BY host_id ORDER BY host_id`
+	}, []any{sample}, func(r *sql.Rows) error {
+		var h HostHealth
+		if err := r.Scan(&h.HostID, &h.Sampled, &h.Down, &h.Errors5x, &h.Last); err != nil {
+			return err
+		}
+		out = append(out, h)
+		return nil
+	})
+	return out, err
+}
+
 // ---- raw requests ----
 
 type Request struct {

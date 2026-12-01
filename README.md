@@ -101,6 +101,9 @@ sets up. To build from source, see [Building](#building).
   can be added without rebuilding; see `deploy/plugins/README.md`.
 - **Access lists:** restrict a host by visitor address, by login, or both.
 - **Custom error pages** for any 4xx or 5xx status.
+- **Live state per proxy host:** up, failing or down, judged from the last 20
+  requests the host received (502 and 504 answers mean the backend did not
+  respond).
 - **Analytics** from nginx's access log: requests, errors, response times,
   status codes, top paths and clients, and the raw request log. Data is kept
   for 72 hours by default.
