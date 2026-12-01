@@ -332,6 +332,10 @@ With a browser session, every request that changes something must carry the
 header `X-Requested-With` (any value). For scripts, create an API token under Settings and send
 `Authorization: Bearer <token>`.
 
+The [API page](https://mycollablab.github.io/ngmym/api.html) lists every endpoint with
+examples, and there is a [Postman collection](site/ngmym.postman_collection.json)
+to import (set its `base_url` and `token` variables).
+
 - REST: `/api/v1/...` for configuration, `/api/analytics/...` for analytics.
 - GraphQL (analytics): `POST /api/graphql`; schema at `/api/graphql/schema`.
 - Prometheus: `/metrics`, with a read-only token:
