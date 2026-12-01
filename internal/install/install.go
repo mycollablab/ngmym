@@ -204,6 +204,9 @@ func Run(ctx context.Context, opt Options) error {
 		return nil
 	}
 	if !opt.Yes && !in.confirm("\nProceed? [y/N] ") {
+		if ctx.Err() != nil {
+			return ErrCancelled
+		}
 		return errors.New("aborted")
 	}
 
@@ -236,12 +239,23 @@ func Run(ctx context.Context, opt Options) error {
 	}
 	for _, s := range steps {
 		if err := s.fn(); err != nil {
-			in.say("\nFAILED: %s: %v\nRolling back the changes made by this run...", s.name, err)
-			undo(ctx, in.m, in.start, in.f.NginxBin, opt.Out)
+			interrupted := ctx.Err() != nil
+			if interrupted {
+				in.say("\nInterrupted during %q.\nRolling back the changes made by this run...", s.name)
+			} else {
+				in.say("\nFAILED: %s: %v\nRolling back the changes made by this run...", s.name, err)
+			}
+			// The rollback must run to the end even though the installation
+			// was interrupted: it gets a context of its own.
+			undo(context.WithoutCancel(ctx), in.m, in.start, in.f.NginxBin, opt.Out)
 			// The database survives the rollback, and with it the account
 			// just created. Its generated password is shown nowhere else.
 			if in.adminCreated && in.generated {
 				in.say("\nThe administrator account %s was created before the failure and is kept.\nIts generated password: %s", in.opt.AdminEmail, in.opt.AdminPassword)
+			}
+			if interrupted {
+				return fmt.Errorf("%w during %q. The changes of this run were rolled back; %s and %s are kept (remove them with: ngmym uninstall --purge)",
+					ErrCancelled, s.name, opt.DataDir, opt.ConfDir)
 			}
 			return fmt.Errorf("install failed at %q", s.name)
 		}
@@ -322,7 +336,7 @@ func (in *installer) acmeDefault() bool {
 
 func (in *installer) confirm(prompt string) bool {
 	fmt.Fprint(in.opt.Out, prompt)
-	line, _ := in.reader.ReadString('\n')
+	line, _ := in.readLine()
 	a := strings.ToLower(strings.TrimSpace(line))
 	return a == "y" || a == "yes"
 }

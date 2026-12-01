@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/mycollablab/ngmym/internal/analytics"
 	"github.com/mycollablab/ngmym/internal/app"
@@ -48,6 +50,10 @@ var findPkgManager = func() *pkgManager {
 var runPkgInstall = func(in *installer, pm *pkgManager, pkgs []string) error {
 	cmd := exec.CommandContext(in.ctx, pm.bin, append(append([]string{}, pm.install...), pkgs...)...)
 	cmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
+	// On Ctrl+C the package manager is asked to stop, not killed outright:
+	// a killed package manager leaves its database locked and half-written.
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = 60 * time.Second
 	if b, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("%s failed: %w\n%s", pm.bin, err, b)
 	}
@@ -159,6 +165,9 @@ func (in *installer) precheck() error {
 	default:
 		in.say("Missing: %s. ngmym needs %s installed before it is set up.", strings.Join(missing, " and "), plural(len(missing)))
 		if !in.confirmDefaultYes(fmt.Sprintf("Install now? This runs: %s [Y/n] ", command)) {
+			if in.ctx.Err() != nil {
+				return ErrCancelled
+			}
 			return stop()
 		}
 	}
@@ -197,7 +206,7 @@ func plural(n int) string {
 // confirmDefaultYes asks a yes/no question where Enter means yes.
 func (in *installer) confirmDefaultYes(prompt string) bool {
 	fmt.Fprint(in.opt.Out, prompt)
-	line, err := in.reader.ReadString('\n')
+	line, err := in.readLine()
 	a := strings.ToLower(strings.TrimSpace(line))
 	if err != nil && a == "" {
 		fmt.Fprintln(in.opt.Out)
