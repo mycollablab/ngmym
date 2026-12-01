@@ -80,3 +80,15 @@ func TestPatientCheck(t *testing.T) {
 		t.Error("a visible record should simply pass")
 	}
 }
+
+func TestRenewTime(t *testing.T) {
+	issued := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	day := 24 * time.Hour
+	for _, c := range []struct{ life, renewAt time.Duration }{
+		{90 * day, 60 * day}, {45 * day, 30 * day}, {6 * day, 4 * day}, {398 * day, 398 * day * 2 / 3},
+	} {
+		if got := renewTime(issued, issued.Add(c.life)).Sub(issued); got != c.renewAt {
+			t.Errorf("a certificate valid for %v renews after %v, want %v", c.life, got, c.renewAt)
+		}
+	}
+}
