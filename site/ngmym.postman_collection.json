@@ -2479,6 +2479,54 @@
      ]
     },
     {
+     "name": "Host health",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/analytics/host-health?sample=20&from=-1h",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "analytics",
+        "host-health"
+       ],
+       "query": [
+        {
+         "key": "sample",
+         "value": "20",
+         "description": "How many recent requests per host, 1 to 1000."
+        },
+        {
+         "key": "from",
+         "value": "-1h",
+         "description": "How far back recent reaches. Default -1h."
+        },
+        {
+         "key": "nodes",
+         "value": "all",
+         "description": "In a cluster: combine what these nodes saw.",
+         "disabled": true
+        }
+       ]
+      },
+      "description": "How the most recent requests of each host went: sampled (how many were looked at), down (answered 502 or 504), errors_5xx and the time of the last one. The web interface shows a host as failing when more than half are down, and as down above 95%."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
      "name": "Ingest health",
      "request": {
       "method": "GET",

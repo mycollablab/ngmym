@@ -344,3 +344,59 @@ func TestReopenKeepsDataAndBrokenFileIsReplaced(t *testing.T) {
 		t.Errorf("broken file not kept: %v", m)
 	}
 }
+
+func TestHostHealth(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	f := newFixture(t, now)
+	id := 0
+	send := func(host uint32, ago time.Duration, status uint16) {
+		id++
+		f.rows <- row(now.Add(-ago), host, status, "/", 1000, id)
+	}
+	// Host 1: fine for a long time, then the backend went away: the last
+	// 20 requests are what counts, not the 100 good ones before.
+	for i := range 100 {
+		send(1, time.Duration(30+i)*time.Second, 200)
+	}
+	for i := range 20 {
+		send(1, time.Duration(i)*time.Second, 502)
+	}
+	// Host 2: 12 of its last 20 time out; other errors are not "down".
+	for i := range 20 {
+		status := uint16(200)
+		switch {
+		case i < 12:
+			status = 504
+		case i < 15:
+			status = 500
+		case i < 17:
+			status = 404
+		}
+		send(2, time.Duration(i)*time.Second, status)
+	}
+	// Host 3: little traffic, all good. Host 4: only requests older than the range.
+	for i := range 3 {
+		send(3, time.Duration(i)*time.Minute, 200)
+	}
+	send(4, 2*time.Hour, 502)
+	f.sync()
+
+	got, err := f.q.HostHealth(ctx, Filter{From: now.Add(-time.Hour), To: now.Add(time.Second)}, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []HostHealth{
+		{HostID: 1, Sampled: 20, Down: 20, Errors5x: 20, Last: now.Unix()},
+		{HostID: 2, Sampled: 20, Down: 12, Errors5x: 15, Last: now.Unix()},
+		{HostID: 3, Sampled: 3, Down: 0, Errors5x: 0, Last: now.Unix()},
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("host health:\n got %+v\nwant %+v", got, want)
+	}
+	// A scoped account sees its own hosts only.
+	got, _ = f.q.HostHealth(ctx, Filter{From: now.Add(-time.Hour), To: now.Add(time.Second), HostIDs: []uint32{3}}, 20)
+	if len(got) != 1 || got[0].HostID != 3 {
+		t.Errorf("scoped: %+v", got)
+	}
+}

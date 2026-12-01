@@ -2,6 +2,7 @@
   import { get, post, put, del, errorText, cleanOptions, type NginxOptions, type NginxStatus, type ProxyHost, type Certificate, type ApplyResult, type Header, type Location, type AccessList } from '../lib/api';
   import { auth, can, features, cluster, toast } from '../lib/state.svelte';
   import Modal from '../components/Modal.svelte';
+  import { relative } from '../lib/format';
   import OptionsForm from '../components/OptionsForm.svelte';
   import TableHead from '../components/TableHead.svelte';
   import SearchBox from '../components/SearchBox.svelte';
@@ -187,20 +188,62 @@
   const newHeader = (): Header => ({ direction: 'request', name: '', value: '' });
   const newLocation = (): Location => ({ match: '', forward_scheme: 'http', forward_host: '', forward_port: 80, advanced_config: '', headers: [] });
 
+  // ---- live state: how each host's most recent requests went ----
+  interface Health { host_id: number; sampled: number; down: number; errors_5xx: number; last: number }
+  let health = $state<Record<number, Health>>({});
+  let healthKnown = $state(false);
+  async function loadHealth() {
+    try {
+      const nodes = cluster.status.enabled && cluster.status.nodes.length > 1 ? '?nodes=all' : '';
+      const res = await get<{ hosts: Health[] }>('/api/analytics/host-health' + nodes);
+      health = Object.fromEntries(res.hosts.map((h) => [h.host_id, h]));
+      healthKnown = true;
+    } catch {
+      healthKnown = false; // the column says so, and the next round tries again
+    }
+  }
+  $effect(() => {
+    if (!can.analytics) return;
+    loadHealth();
+    const timer = setInterval(() => { if (!document.hidden) loadHealth(); }, 10_000);
+    return () => clearInterval(timer);
+  });
+  // A request answered 502 or 504 means nginx could not reach the backend or
+  // got no answer from it. More than half of the recent requests ending that
+  // way is amber, more than 95% is red.
+  interface Live { tone: string; label: string; title: string; share: number | null }
+  function live(h: ProxyHost): Live {
+    if (!h.enabled) return { tone: '', label: 'Disabled', title: 'This host is switched off.', share: null };
+    if (!h.analytics) return { tone: '', label: 'Not recorded', title: 'Analytics are switched off for this host, so its requests are not seen.', share: null };
+    if (!healthKnown) return { tone: '', label: 'Unknown', title: 'The state could not be read just now.', share: null };
+    const x = health[h.id];
+    if (!x || !x.sampled) return { tone: '', label: 'No traffic', title: 'No requests in the last hour.', share: null };
+    const share = x.down / x.sampled;
+    const many = `the last ${x.sampled} request${x.sampled === 1 ? '' : 's'}`;
+    const what = x.down ? `${x.down} of ${many} got no answer from the backend (502 or 504)` : `The backend answered ${x.sampled === 1 ? 'the last request' : 'all of ' + many}`;
+    const other = x.errors_5xx > x.down ? `; ${x.errors_5xx - x.down} other server error${x.errors_5xx - x.down === 1 ? '' : 's'}` : '';
+    const title = `${what}${other}. Last request ${relative(x.last)}.`;
+    if (share > 0.95) return { tone: 'bad', label: 'Down', title, share };
+    if (share > 0.5) return { tone: 'warn', label: 'Failing', title, share };
+    return { tone: 'good', label: 'Up', title, share };
+  }
+
   // ---- sorting and search ----
   const view = new TableView();
   const accessName = (h: ProxyHost) => (h.access_list_id ? (accessLists.find((a) => a.id === h.access_list_id)?.name ?? 'restricted') : '');
   const stateText = (h: ProxyHost) => (h.enabled ? 'Enabled' : 'Disabled') + (refused[h.id] ? ' Not live' : '');
-  const columns: Column<ProxyHost>[] = [
+  const columns = $derived<Column<ProxyHost>[]>([
+    // Sorted ascending, the hosts in the worst shape come first.
+    ...(can.analytics ? [{ key: 'live', label: 'Live', sort: (h: ProxyHost) => { const s = live(h).share; return s === null ? null : 1 - s; } }] : []),
     { key: 'domains', label: 'Domains', sort: (h) => h.domains[0] },
     { key: 'target', label: 'Forwards to', sort: (h) => target(h) },
     { key: 'tls', label: 'TLS', sort: (h) => certFor(h)?.name },
     { key: 'access', label: 'Access', sort: (h) => accessName(h) },
     { key: 'state', label: 'State', sort: (h) => stateText(h) },
     { key: 'actions', label: '' }
-  ];
+  ]);
   const shown = $derived(view.apply(hosts, columns, (h) =>
-    [...h.domains, target(h), ...h.upstreams.map((u) => `${u.host}:${u.port}`), certFor(h)?.name ?? 'HTTP only', accessName(h) || 'Open', stateText(h)].join(' ')));
+    [...h.domains, target(h), ...h.upstreams.map((u) => `${u.host}:${u.port}`), certFor(h)?.name ?? 'HTTP only', accessName(h) || 'Open', stateText(h), can.analytics ? live(h).label : ''].join(' ')));
 </script>
 
 <div class="spread">
@@ -227,6 +270,9 @@
         <tbody>
           {#each shown as h (h.id)}
             <tr>
+              {#if can.analytics}
+                <td><span class="badge {live(h).tone}" title={live(h).title}>{live(h).label}</span></td>
+              {/if}
               <td>
                 {#each h.domains as d}<div class="mono">{d}</div>{/each}
               </td>

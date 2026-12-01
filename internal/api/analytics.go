@@ -46,6 +46,17 @@ func (a *analyticsAPI) register(mux *http.ServeMux) {
 		return q.Top(ctx, f, v.Get("dim"), limit)
 	})
 	a.handle(mux, "requests", a.requests)
+	// How each host's most recent requests went: what the live indicator on
+	// the hosts page shows. The range (default: the last hour) bounds how
+	// far back "recent" reaches.
+	a.handle(mux, "host-health", func(ctx context.Context, f analytics.Filter, v url.Values) (any, error) {
+		sample, err := intParam(v, "sample", 20, 1, 1000)
+		if err != nil {
+			return nil, err
+		}
+		hosts, err := q.HostHealth(ctx, f, sample)
+		return map[string]any{"hosts": hosts}, err
+	})
 	mux.HandleFunc("GET /api/analytics/ingest", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ingest": a.d.IngestStats(), "writer": a.d.WriterStats()})
 	})
