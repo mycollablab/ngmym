@@ -1,7 +1,17 @@
 name: ci
 on:
   push:
+    branches: [main]
   pull_request:
+
+# The workflow only reads the repository.
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request replaces the run in progress.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -10,11 +20,15 @@ jobs:
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm] # the full build uses CGO: one native runner per architecture
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          # The newest patch release of the Go version the module asks for:
+          # security fixes in Go's standard library arrive as patch releases.
+          go-version: "1.26.x"
+          check-latest: true
       - uses: actions/setup-node@v4
         with:
           node-version: 22

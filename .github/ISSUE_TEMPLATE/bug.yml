@@ -1,0 +1,40 @@
+name: Bug report
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For a security problem, do not open an issue: see SECURITY.md.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: The steps that lead to it, as exactly as you can.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `ngmym version`
+      placeholder: ngmym v0.1.0
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `sudo ngmym doctor`
+      render: text
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: Distribution, nginx version (`nginx -v`), and whether it is a VM, bare metal or a container
+      placeholder: Ubuntu 24.04, nginx 1.24, LXC
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log lines
+      description: "`journalctl -u ngmym -n 50`, or nginx's message as the interface showed it. Remove domain names and addresses you do not want public."
+      render: text

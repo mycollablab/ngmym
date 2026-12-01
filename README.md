@@ -1,5 +1,9 @@
 # ngmym
 
+[![ci](https://github.com/mycollablab/ngmym/actions/workflows/ci.yml/badge.svg)](https://github.com/mycollablab/ngmym/actions/workflows/ci.yml)
+[![security](https://github.com/mycollablab/ngmym/actions/workflows/security.yml/badge.svg)](https://github.com/mycollablab/ngmym/actions/workflows/security.yml)
+[![licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
+
 *Pronounced "n-mim". The letters come from "NGinx Monitor y Manager".*
 
 ngmym manages an nginx reverse proxy and shows what its traffic looks like. It is
@@ -51,8 +55,9 @@ yet seen production use. Expect rough edges and please report them.
 
 ## Requirements
 
-- Linux on x86-64. The full build needs glibc (not Alpine/musl). arm64 is
-  meant to work and is built by CI, but nobody has run it yet.
+- Linux on x86-64 or arm64. The full build needs glibc (not Alpine/musl).
+  arm64 is built and tested by CI on every change, but has not been installed
+  on a real server yet.
 - For analytics on x86-64: a CPU with AVX. Many low-power chips (for example
   Celeron J-series) lack it. On those, use the build without analytics; see
   "Running without analytics".
@@ -68,8 +73,8 @@ two builds:
 
 | Build | Analytics | Runs on |
 |---|---|---|
-| `ngmym` | yes (can be switched off) | x86-64 CPUs with AVX; needs glibc |
-| `ngmym-lite` | no | any x86-64 Linux; no library dependencies |
+| `ngmym` | yes (can be switched off) | x86-64 CPUs with AVX, and arm64; needs glibc |
+| `ngmym-lite` | no | any x86-64 or arm64 Linux; no library dependencies |
 
 Check your CPU with `grep -c avx /proc/cpuinfo`: if it prints 0, take
 `ngmym-lite`. The full build cannot start on such a CPU.
@@ -485,7 +490,7 @@ and `POST /api/v1/proxy-hosts/{id}/purge-cache`.
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for how to build, test and send
-changes, and [SECURITY.md](SECURITY.md) for how to report a security problem.
+changes, [CHANGELOG.md](CHANGELOG.md) for what changed, and [SECURITY.md](SECURITY.md) for how to report a security problem.
 [docs/DESIGN.md](docs/DESIGN.md) is the design document: how ngmym is put
 together and why, with a log of decisions.
 

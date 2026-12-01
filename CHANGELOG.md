@@ -1,0 +1,33 @@
+# Changelog
+
+What changed for people who use ngmym. Releases are tags on GitHub; the
+binaries are attached to each release.
+
+## Unreleased
+
+First public version.
+
+- Manage an existing nginx through a web interface and an API: proxy hosts
+  (with load balancing, custom locations, headers, WebSockets, caching and
+  static files), redirections, 404 hosts, TCP/UDP streams, access lists and
+  custom error pages.
+- nginx options as form fields, server-wide and per host: upload size,
+  timeouts, compression, cache time and purge, rate limits, security
+  headers, TLS versions.
+- Certificates from Let's Encrypt and other ACME authorities with HTTP or DNS
+  validation (AWS Route 53 built in, other DNS providers through plugins),
+  renewed automatically; uploaded certificates.
+- Every change is tested by nginx before it goes live. A change nginx rejects
+  is not saved; a host that breaks later is set aside so the others keep
+  working; a rollback holds until you apply again.
+- Traffic analytics from nginx's access log: requests, errors, response
+  times, top paths and clients, and the request log. Optional, and a build
+  without analytics (`ngmym-lite`) runs on CPUs without AVX.
+- Users with roles (view configuration, change configuration, view
+  analytics) limited to chosen domains.
+- Clustering: several servers share one configuration, synchronized through
+  the API; analytics per node or combined.
+- Import from Nginx Proxy Manager, including Let's Encrypt certificates and
+  Route 53 credentials, from the data folder or an archive of it.
+- An installer that checks the server first, publishes the admin interface
+  over HTTPS and verifies the result; `ngmym doctor`; uninstall.

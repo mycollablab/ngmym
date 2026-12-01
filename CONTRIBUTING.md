@@ -48,6 +48,7 @@ checks a real installation. It is meant for machines whose CPU lacks AVX.
 - Anything that reaches nginx's configuration from user input is validated in
   `internal/validate`. Do not build configuration from unchecked strings.
 - User-facing text is plain and specific: say what happened and what to do.
+- A change people will notice gets a line in `CHANGELOG.md`.
 - `docs/DESIGN.md` is the design document. When the code departs from it, or a
   decision is made, record it there.
 

@@ -1,0 +1,36 @@
+# Dependabot opens pull requests when a dependency has a newer version, and
+# straight away when one has a security fix. Related updates are grouped so
+# that a week's worth arrives as a few pull requests, not dozens.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      go-x:
+        patterns: ["golang.org/x/*"]
+      go-minor-and-patch:
+        update-types: [minor, patch]
+        exclude-patterns: ["golang.org/x/*", "github.com/duckdb/*"]
+
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      web-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      actions:
+        patterns: ["*"]
