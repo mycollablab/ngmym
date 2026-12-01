@@ -30,12 +30,12 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version: "1.26.x" # newest patch release: it carries the security fixes
           check-latest: true
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -52,7 +52,7 @@ jobs:
           mkdir out
           cp bin/ngmym out/ngmym-linux-${{ matrix.arch }}
           cp bin/ngmym-lite out/ngmym-lite-linux-${{ matrix.arch }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: binaries-${{ matrix.arch }}
           path: out/*
@@ -68,7 +68,7 @@ jobs:
       id-token: write     # for the build attestation
       attestations: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: out
           pattern: binaries-*
@@ -76,7 +76,7 @@ jobs:
       - run: cd out && chmod +x ngmym-* && sha256sum ngmym-* > SHA256SUMS && cat SHA256SUMS
       # A signed statement of where and from which commit each binary was
       # built. Check one with: gh attestation verify <file> --repo mycollablab/ngmym
-      - uses: actions/attest-build-provenance@v2
+      - uses: actions/attest-build-provenance@v4
         with:
           subject-path: out/ngmym-*
       - name: Publish the release for a tag
