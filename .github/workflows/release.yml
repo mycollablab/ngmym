@@ -21,12 +21,12 @@ jobs:
             arch: arm64
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version: "1.26.x" # newest patch release: it carries the security fixes
           check-latest: true
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -40,7 +40,7 @@ jobs:
           cd out && sha256sum * > SHA256SUMS-${{ matrix.arch }}
       # A signed statement of where and from which commit each binary was
       # built. Check one with: gh attestation verify <file> --repo mycollablab/ngmym
-      - uses: actions/attest-build-provenance@v2
+      - uses: actions/attest-build-provenance@v4
         with:
           subject-path: out/ngmym-*
       - uses: softprops/action-gh-release@v2
