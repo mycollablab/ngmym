@@ -15,6 +15,16 @@ you see nginx's own error message.
 It runs next to an nginx you already have. It does not replace nginx or sit in
 the request path: if ngmym stops, your sites keep serving.
 
+[![The analytics page: requests, error rate, response times, status codes and top paths](site/img/analytics.png)](https://mycollablab.github.io/ngmym/)
+
+More captures and an overview are on the [project site](https://mycollablab.github.io/ngmym/).
+All of them show sample data.
+
+| | |
+|---|---|
+| [![Proxy hosts](site/img/hosts.png)](site/img/hosts.png) Proxy hosts | [![Editing a proxy host](site/img/host-edit.png)](site/img/host-edit.png) Editing a host |
+| [![Certificates](site/img/certificates.png)](site/img/certificates.png) Certificates | [![Request log](site/img/requests.png)](site/img/requests.png) Request log |
+
 **Status:** working and tested end to end, but young: it has been run on
 Ubuntu 24.04 with nginx 1.24 (on x86-64 with and without AVX) and has not
 yet seen production use. Expect rough edges and please report them.

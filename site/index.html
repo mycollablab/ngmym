@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ngmym: manage nginx and see its traffic</title>
+<meta name="description" content="ngmym manages an nginx reverse proxy from a web interface and shows what its traffic looks like. One binary, runs next to the nginx you already have.">
+<meta property="og:title" content="ngmym: manage nginx and see its traffic">
+<meta property="og:description" content="Proxy hosts, certificates, access lists and traffic analytics for nginx, in one binary.">
+<meta property="og:image" content="https://mycollablab.github.io/ngmym/img/analytics.png">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f7f5a'/%3E%3Ctext x='16' y='22' font-family='system-ui,sans-serif' font-size='17' font-weight='800' text-anchor='middle' fill='white'%3EN%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="top">
+  <a class="brand" href="./"><span class="mark" aria-hidden="true">N</span>ngmym</a>
+  <nav aria-label="Sections">
+    <a href="#features">Features</a>
+    <a href="#how">How it works</a>
+    <a href="#install">Install</a>
+    <a class="gh" href="https://github.com/mycollablab/ngmym">GitHub</a>
+  </nav>
+</header>
+
+<main>
+
+<section class="hero">
+  <p class="say"><span class="ipa">/ˈŋiː.mɪm/</span> from "NGinx Monitor y Manager"</p>
+  <h1>Manage nginx from a browser, and see what its traffic is doing.</h1>
+  <p class="lede">Add a domain, point it at a backend, pick a certificate. ngmym writes the nginx configuration, tests it,
+    reloads nginx and confirms nginx took it. If nginx says no, the old configuration stays live and you see nginx's own error.</p>
+  <div class="cta">
+    <a class="btn primary" href="#install">Install</a>
+    <a class="btn" href="https://github.com/mycollablab/ngmym">Source on GitHub</a>
+  </div>
+  <ul class="facts">
+    <li><b>One binary</b> with the web interface inside</li>
+    <li><b>Runs beside nginx</b>, not in the request path</li>
+    <li><b>MIT</b> licensed</li>
+  </ul>
+  <figure class="shot lead">
+    <picture>
+      <source srcset="img/analytics-dark.png" media="(prefers-color-scheme: dark)">
+      <img src="img/analytics.png" width="2880" height="1800" alt="The analytics page: request counts, error rate, response time percentiles, status codes and top paths over the last six hours.">
+    </picture>
+  </figure>
+  <p class="note">All captures on this page show sample data.</p>
+</section>
+
+<section id="features" class="features">
+  <h2>What it does</h2>
+
+  <article class="feature">
+    <div class="text">
+      <h3>Proxy hosts</h3>
+      <p>Each site is a row: its domains, where it forwards to, its certificate, who may reach it. Sort by any column and search as you type.</p>
+      <ul>
+        <li>Load balancing across several backends, with backups and weights</li>
+        <li>Custom locations and headers, WebSocket support, response caching</li>
+        <li>Static hosts that serve uploaded files</li>
+        <li>Redirection hosts and 404 hosts for domains that should point elsewhere or nowhere</li>
+      </ul>
+    </div>
+    <figure class="shot"><a href="img/hosts.png"><img loading="lazy" src="img/hosts.png" width="2880" height="1800" alt="The proxy hosts list with eight hosts, their backends, certificates, access lists and state."></a></figure>
+  </article>
+
+  <article class="feature flip">
+    <div class="text">
+      <h3>nginx options as form fields</h3>
+      <p>The settings people usually reach for a text editor to change are fields, server-wide and per host. Raw nginx configuration is still there for the rest.</p>
+      <ul>
+        <li>Upload size, timeouts, buffering, compression</li>
+        <li>Rate limits and security headers</li>
+        <li>TLS versions, HTTP/2, HSTS</li>
+        <li>Cache time and purge</li>
+      </ul>
+    </div>
+    <figure class="shot"><a href="img/host-edit.png"><img loading="lazy" src="img/host-edit.png" width="2880" height="1800" alt="Editing a proxy host: domains, backend, certificate, access list, and switches for WebSocket, caching and analytics."></a></figure>
+  </article>
+
+  <article class="feature">
+    <div class="text">
+      <h3>Certificates that renew themselves</h3>
+      <p>Request certificates from Let's Encrypt with HTTP or DNS validation, wildcards included, and ngmym renews them. Certificates from elsewhere can be uploaded.</p>
+      <ul>
+        <li>Route 53 built in; other DNS providers through small plugins</li>
+        <li>Any certificate authority that speaks ACME</li>
+        <li>Each failure shows the authority's own error text</li>
+      </ul>
+    </div>
+    <figure class="shot"><a href="img/certificates.png"><img loading="lazy" src="img/certificates.png" width="2880" height="1800" alt="The certificates list: three from Let's Encrypt with their validation method, expiry and next renewal, and one uploaded."></a></figure>
+  </article>
+
+  <article class="feature flip">
+    <div class="text">
+      <h3>Traffic analytics</h3>
+      <p>nginx sends its access log to ngmym, which keeps 72 hours of it by default. Nothing is added to the request path.</p>
+      <ul>
+        <li>Requests, error rate and response time percentiles over time</li>
+        <li>Status codes, top paths, clients and hosts</li>
+        <li>The raw request log, filtered by host, status and path</li>
+        <li>GraphQL for your own queries, Prometheus metrics for monitoring</li>
+      </ul>
+      <p class="small">Analytics need a CPU with AVX. On chips without it, a lite build manages nginx without the analytics pages.</p>
+    </div>
+    <figure class="shot"><a href="img/requests.png"><img loading="lazy" src="img/requests.png" width="2880" height="1800" alt="The request log: time, status, method, host and path, client address, time taken and size for each request."></a></figure>
+  </article>
+
+  <article class="feature">
+    <div class="text">
+      <h3>Access control</h3>
+      <p>An access list restricts a host by visitor address, by login, or both. One list can guard many hosts.</p>
+      <ul>
+        <li>The admin interface itself answers private networks only, unless you open it</li>
+        <li>Users with roles, limited to the domains they look after</li>
+        <li>API tokens for automation, and an activity log of every change</li>
+      </ul>
+    </div>
+    <figure class="shot"><a href="img/access-lists.png"><img loading="lazy" src="img/access-lists.png" width="2880" height="1800" alt="Access lists: one that allows office networks, one that asks for a login."></a></figure>
+  </article>
+
+  <article class="feature flip">
+    <div class="text">
+      <h3>nginx under control</h3>
+      <p>See whether nginx is running and in step with the configuration, and start, stop, restart or reload it. Every change is a numbered generation you can go back to.</p>
+      <ul>
+        <li>Live connection counts and the tail of the error log</li>
+        <li>Configuration history with rollback</li>
+        <li>Log files to download</li>
+        <li>Custom error pages for any 4xx or 5xx status</li>
+      </ul>
+    </div>
+    <figure class="shot"><a href="img/nginx.png"><img loading="lazy" src="img/nginx.png" width="2880" height="1800" alt="The nginx service page: running state, connections, log files and the history of configuration generations."></a></figure>
+  </article>
+
+  <div class="more">
+    <div>
+      <h3>TCP and UDP streams</h3>
+      <p>Forward raw ports, such as a database or a game server, to another machine.</p>
+    </div>
+    <div>
+      <h3>Clustering</h3>
+      <p>Several servers share one configuration, synchronized through the API. View analytics per node or combined.</p>
+    </div>
+    <div>
+      <h3>Import from Nginx Proxy Manager</h3>
+      <p>Point the importer at an NPM data folder or its archive. Hosts, access lists and certificates come across, and Let's Encrypt certificates keep renewing.</p>
+    </div>
+    <div>
+      <h3>An API for everything</h3>
+      <p>The web interface uses the same REST API that is open to you.</p>
+    </div>
+  </div>
+</section>
+
+<section id="how" class="how">
+  <h2>How a change reaches nginx</h2>
+  <ol class="steps">
+    <li><b>Render.</b> ngmym writes the whole configuration into a new numbered directory.</li>
+    <li><b>Test.</b> <code>nginx -t</code> must accept it.</li>
+    <li><b>Reload.</b> nginx switches to the new configuration without dropping connections.</li>
+    <li><b>Confirm.</b> ngmym asks nginx which generation it is serving.</li>
+  </ol>
+  <p>If any step fails, nginx goes back to the generation that worked, the change is undone, and you get nginx's message. One broken host does not hold up changes to the others.</p>
+  <p>ngmym adds one include line to the nginx you already have. It does not replace nginx or proxy traffic itself: if ngmym stops, your sites keep serving.</p>
+</section>
+
+<section id="install" class="install">
+  <h2>Install</h2>
+  <p>On the server that runs nginx, or will, as a user who can <code>sudo</code>:</p>
+  <div class="code">
+    <pre><code id="cmd">curl -fsSL https://raw.githubusercontent.com/mycollablab/ngmym/main/get.sh | sh
+sudo ./ngmym install</code></pre>
+    <button type="button" class="copy" data-copy="cmd">Copy</button>
+  </div>
+  <p>The first line downloads the right binary for the machine and checks its checksum. The second checks the server, asks a few questions,
+    shows every change it will make and waits for a yes. If nginx is missing it offers to install it. <code>sudo ngmym uninstall</code> reverses it.</p>
+  <dl class="req">
+    <div><dt>System</dt><dd>Linux on x86-64 or arm64</dd></div>
+    <div><dt>nginx</dt><dd>1.22 or newer, as packaged by your distribution</dd></div>
+    <div><dt>Size</dt><dd>One file. A small virtual machine is enough.</dd></div>
+  </dl>
+  <p class="status"><b>Status:</b> working and tested end to end, but young. It has been run on Ubuntu 24.04 with nginx 1.24. Expect rough edges and please
+    <a href="https://github.com/mycollablab/ngmym/issues">report them</a>.</p>
+  <div class="cta">
+    <a class="btn primary" href="https://github.com/mycollablab/ngmym#readme">Read the documentation</a>
+    <a class="btn" href="https://github.com/mycollablab/ngmym/releases">Releases</a>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <p>ngmym is open source under the <a href="https://github.com/mycollablab/ngmym/blob/main/LICENSE">MIT licence</a>.
+    nginx is a trademark of its owner; ngmym is not affiliated with it.</p>
+</footer>
+
+<script>
+  for (const b of document.querySelectorAll('.copy')) {
+    b.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(document.getElementById(b.dataset.copy).textContent);
+        b.textContent = 'Copied';
+      } catch { b.textContent = 'Select and copy'; }
+      setTimeout(() => (b.textContent = 'Copy'), 1800);
+    });
+  }
+</script>
+</body>
+</html>
