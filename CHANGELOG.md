@@ -5,13 +5,17 @@ binaries are attached to each release.
 
 ## Unreleased
 
+- Pages use the full width of the window. They were capped at 1280 pixels,
+  which made wide tables such as the proxy hosts scroll sideways on a large
+  screen.
 - DNS validation of certificates works on networks that redirect or block
   outgoing DNS queries. ngmym used to check the challenge record at the
   domain's nameservers before asking the certificate authority; on such a
   network the answer comes from the local resolver's cache, and the request
   failed with "did not return the expected TXT record" although the record
   was there. ngmym now notices, waits a minute instead of checking, and lets
-  the authority decide. A request can also no longer sit in "Issuing"
+  the authority decide. Where it cannot tell, a record that stays invisible
+  for 75 seconds is put to the authority anyway instead of failing. A request can also no longer sit in "Issuing"
   without end: after 30 minutes it fails and is retried.
 - The admin interface answers private networks only by default: 10.0.0.0/8,
   172.16.0.0/12, 192.168.0.0/16 (and fc00::/7), plus the server itself.

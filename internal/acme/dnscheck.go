@@ -4,6 +4,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/go-acme/lego/v4/challenge/dns01"
 	"github.com/miekg/dns"
 )
 
@@ -70,4 +71,37 @@ func probeDNS(servers []string, timeout time.Duration) (bool, string) {
 		return false, "this network redirects DNS queries to its own resolver"
 	}
 	return false, "this network blocks DNS queries to nameservers on the internet"
+}
+
+// checkGrace is how long the record may stay invisible from here before the
+// certificate authority is asked regardless. Interception is not always
+// detectable (some networks redirect only part of the traffic), and a stale
+// cache anywhere on the way has the same effect. Failing at that point would
+// gain nothing: the authority's own lookup is the one that counts, and if
+// the record really is missing it says so.
+const checkGrace = 75 * time.Second
+
+// patientCheck wraps the library's check of a challenge record: it passes
+// the result on, except that a record still not seen after grace counts as
+// ready. gaveUp is told once per record.
+func patientCheck(grace time.Duration, now func() time.Time, gaveUp func(fqdn string, lastErr error)) dns01.WrapPreCheckFunc {
+	var mu sync.Mutex
+	first := map[string]time.Time{}
+	return func(_, fqdn, value string, check dns01.PreCheckFunc) (bool, error) {
+		mu.Lock()
+		start, seen := first[fqdn+" "+value]
+		if !seen {
+			start = now()
+			first[fqdn+" "+value] = start
+		}
+		mu.Unlock()
+		ok, err := check(fqdn, value)
+		if ok || now().Sub(start) < grace {
+			return ok, err
+		}
+		if gaveUp != nil {
+			gaveUp(fqdn, err)
+		}
+		return true, nil
+	}
 }
