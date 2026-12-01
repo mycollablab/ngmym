@@ -5,6 +5,9 @@ binaries are attached to each release.
 
 ## Unreleased
 
+- Pages use the full width of the window. They were capped at 1280 pixels,
+  which made wide tables such as the proxy hosts scroll sideways on a large
+  screen.
 - DNS validation of certificates works on networks that redirect or block
   outgoing DNS queries. ngmym used to check the challenge record at the
   domain's nameservers before asking the certificate authority; on such a

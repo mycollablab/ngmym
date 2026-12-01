@@ -144,7 +144,7 @@
   nav a.active { background: var(--accent-soft); color: var(--text); font-weight: 600; }
   .who { padding: 10px; border-top: 1px solid var(--border); font-size: 13px; }
   .who .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  main { padding: 22px 26px 48px; display: flex; flex-direction: column; gap: 16px; max-width: 1280px; width: 100%; }
+  main { padding: 22px 26px 48px; display: flex; flex-direction: column; gap: 16px; width: 100%; min-width: 0; }
 
   @media (max-width: 760px) {
     .shell { grid-template-columns: minmax(0, 1fr); }
