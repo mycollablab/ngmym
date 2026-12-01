@@ -1,14 +1,22 @@
-# Builds the binaries and attaches them to a GitHub release when a tag like
-# v0.1.0 is pushed.
+# Builds the binaries on GitHub and publishes them, so nobody has to compile
+# ngmym to use it.
+#
+#   - A tag like v0.1.0 becomes a release with that name.
+#   - Every commit on main refreshes the pre-release "edge": the newest build,
+#     for trying changes before they are released.
 name: release
 on:
   push:
+    branches: [main]
     tags: ["v*"]
 
 permissions:
-  contents: write     # to create the release
-  id-token: write     # for the build attestation
-  attestations: write
+  contents: read
+
+# One at a time: two commits in quick succession must not publish over each other.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -20,6 +28,7 @@ jobs:
           - runner: ubuntu-24.04-arm
             arch: arm64
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -31,19 +40,56 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - run: make build VERSION=${{ github.ref_name }}
-      - run: make lite VERSION=${{ github.ref_name }}
+      - name: Version
+        id: v
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          else echo "version=edge-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"; fi
+      - run: make build VERSION=${{ steps.v.outputs.version }}
+      - run: make lite VERSION=${{ steps.v.outputs.version }}
+      - run: ./bin/ngmym version && ./bin/ngmym-lite version
       - run: |
           mkdir out
           cp bin/ngmym out/ngmym-linux-${{ matrix.arch }}
           cp bin/ngmym-lite out/ngmym-lite-linux-${{ matrix.arch }}
-          cd out && sha256sum * > SHA256SUMS-${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binaries-${{ matrix.arch }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write     # to create the release
+      id-token: write     # for the build attestation
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          pattern: binaries-*
+          merge-multiple: true
+      - run: cd out && chmod +x ngmym-* && sha256sum ngmym-* > SHA256SUMS && cat SHA256SUMS
       # A signed statement of where and from which commit each binary was
       # built. Check one with: gh attestation verify <file> --repo mycollablab/ngmym
       - uses: actions/attest-build-provenance@v2
         with:
           subject-path: out/ngmym-*
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: out/*
-          generate_release_notes: true
+      - name: Publish the release for a tag
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
+      - name: Refresh the edge build
+        if: github.ref_type == 'branch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete edge --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
+          gh release create edge out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "edge: newest build of main" \
+            --notes "Built from commit ${GITHUB_SHA} of main. This is the newest build, replaced on every commit: use a numbered release unless you want to try what is not released yet."

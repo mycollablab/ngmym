@@ -5,6 +5,10 @@ binaries are attached to each release.
 
 ## Unreleased
 
+Nothing yet.
+
+## v0.1.0
+
 First public version.
 
 - Manage an existing nginx through a web interface and an API: proxy hosts

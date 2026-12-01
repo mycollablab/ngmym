@@ -19,9 +19,9 @@ the request path: if ngmym stops, your sites keep serving.
 Ubuntu 24.04 with nginx 1.24 (on x86-64 with and without AVX) and has not
 yet seen production use. Expect rough edges and please report them.
 
-**Contents:** [What it does](#what-it-does) ·
-[Requirements](#requirements) · [Get it](#get-it) ·
-[Install](#install-on-a-host-that-runs-nginx) ·
+**Contents:** [Install](#install) · [What it does](#what-it-does) ·
+[Requirements](#requirements) ·
+[What the installer does](#what-the-installer-does) ·
 [Moving from Nginx Proxy Manager](#moving-from-nginx-proxy-manager) ·
 [Configuration](#configuration) · [API](#api) ·
 [Users, roles and scopes](#users-roles-and-scopes) ·
@@ -29,6 +29,52 @@ yet seen production use. Expect rough edges and please report them.
 [Clustering](#clustering) · [nginx options](#nginx-options) ·
 [Security notes](#security-notes) · [Known limits](#known-limits) ·
 [Building](#building) · [Licence](#licence)
+
+## Install
+
+On the server that runs nginx (or will), as a user who can `sudo`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/mycollablab/ngmym/main/get.sh | sh
+sudo ./ngmym install
+```
+
+The first line downloads the right binary for the machine from the
+[latest release](https://github.com/mycollablab/ngmym/releases/latest) and
+checks its checksum. It installs nothing and needs no root; read
+[get.sh](get.sh) first if you like. The second line is the installer: it
+checks the server, asks a few questions, shows every change it will make and
+waits for a yes. If nginx is missing it offers to install it. When it is
+done it prints the address of the web interface.
+
+ngmym is one self-contained file with the web interface inside. There are
+two builds, and `get.sh` picks for you:
+
+| Build | Traffic analytics | Runs on |
+|---|---|---|
+| `ngmym` | yes (can be switched off) | x86-64 CPUs with AVX, and arm64; needs glibc |
+| `ngmym-lite` | no | any x86-64 or arm64 Linux; no library dependencies |
+
+Without AVX (`grep -c avx /proc/cpuinfo` prints 0, as on many low-power
+chips) the full build cannot start, so `ngmym-lite` is the one to use.
+
+To download by hand instead, take the file for your machine from the
+[releases page](https://github.com/mycollablab/ngmym/releases) and compare it
+with `SHA256SUMS`:
+
+| | x86-64 | arm64 |
+|---|---|---|
+| Full | [ngmym-linux-amd64](https://github.com/mycollablab/ngmym/releases/latest/download/ngmym-linux-amd64) | [ngmym-linux-arm64](https://github.com/mycollablab/ngmym/releases/latest/download/ngmym-linux-arm64) |
+| Lite | [ngmym-lite-linux-amd64](https://github.com/mycollablab/ngmym/releases/latest/download/ngmym-lite-linux-amd64) | [ngmym-lite-linux-arm64](https://github.com/mycollablab/ngmym/releases/latest/download/ngmym-lite-linux-arm64) |
+
+Other versions: `NGMYM_VERSION=v0.1.0` before `sh` in the first line takes a
+particular release, and `NGMYM_VERSION=edge` takes the newest build of
+`main`, which is replaced on every commit. To upgrade, download the new
+binary and run `sudo ./ngmym install` again; your settings are kept. To
+remove: `sudo ngmym uninstall` (add `--purge` to delete the data too).
+
+The rest of this page explains what the installer does and how to use what it
+sets up. To build from source, see [Building](#building).
 
 ## What it does
 
@@ -66,31 +112,7 @@ yet seen production use. Expect rough edges and please report them.
 - For TCP/UDP streams, nginx's stream module (Debian/Ubuntu:
   `apt install libnginx-mod-stream`). Without it everything else works.
 
-## Get it
-
-ngmym is one self-contained file; the web interface is inside it. There are
-two builds:
-
-| Build | Analytics | Runs on |
-|---|---|---|
-| `ngmym` | yes (can be switched off) | x86-64 CPUs with AVX, and arm64; needs glibc |
-| `ngmym-lite` | no | any x86-64 or arm64 Linux; no library dependencies |
-
-Check your CPU with `grep -c avx /proc/cpuinfo`: if it prints 0, take
-`ngmym-lite`. The full build cannot start on such a CPU.
-
-**Download** a binary from the
-[releases page](https://github.com/mycollablab/ngmym/releases) once a release
-has been published there, or **build** it:
-
-```sh
-git clone https://github.com/mycollablab/ngmym.git
-cd ngmym
-make build    # bin/ngmym       needs Go 1.26+, Node 22+, gcc/g++
-make lite     # bin/ngmym-lite  needs Go 1.26+ only (run "make web" first for the interface)
-```
-
-## Install on a host that runs nginx
+## What the installer does
 
 ```sh
 sudo ./ngmym install --dry-run   # shows every change it would make
@@ -227,7 +249,11 @@ the Route 53 certificates.
 
 ## Building
 
+You do not need to build ngmym to use it; see [Install](#install). To build
+it yourself:
+
 ```sh
+git clone https://github.com/mycollablab/ngmym.git && cd ngmym
 make build    # web interface, then the binary: needs Go 1.26+, Node 22+, gcc/g++
 make go       # binary only, with a placeholder page instead of the interface
 make lite     # bin/ngmym-lite: the build without analytics (no gcc/g++ needed)
