@@ -53,7 +53,8 @@ enum Metric {
   ERRORS
 }
 
-enum Dimension { PATH HOST CLIENT_IP USER_AGENT REFERER UPSTREAM_ADDR }
+"HOST is the host name a request asked for; PROXY_HOST is the id of the proxy host that handled it (0 for redirection and 404 hosts)."
+enum Dimension { PATH HOST CLIENT_IP USER_AGENT REFERER UPSTREAM_ADDR PROXY_HOST }
 
 type Summary {
   requests: BigInt!

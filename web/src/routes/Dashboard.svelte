@@ -31,6 +31,8 @@
   let status = $state<StatusBreakdown | null>(null);
   let latency = $state<Latency | null>(null);
   let top = $state<TopRow[]>([]);
+  let byHost = $state<TopRow[]>([]);
+  let allHosts = $state(false);
   let ingest = $state<IngestStats | null>(null);
   let error = $state('');
   let loading = $state(true);
@@ -45,14 +47,22 @@
     return f;
   });
 
+  // The share of each proxy host is always of all hosts, also while one is
+  // selected: the filter without its host.
+  const filterAllHosts = $derived.by(() => {
+    const { hostId: _, ...rest } = filter;
+    return rest;
+  });
+
   // Every panel in one request.
-  const DASHBOARD = `query Dashboard($f: Filter, $dim: Dimension!) {
+  const DASHBOARD = `query Dashboard($f: Filter, $all: Filter, $dim: Dimension!) {
     summary(filter: $f) { requests bytes errors4xx errors5xx errorRate uniqueClients p50Us p95Us p99Us }
     requests: timeseries(filter: $f, metric: REQUESTS) { stepSeconds points { t v } }
     errors: timeseries(filter: $f, metric: ERRORS) { stepSeconds points { t v } }
     status(filter: $f) { stepSeconds byStatus { status count } overTime { t c1xx c2xx c3xx c4xx c5xx } }
     latency(filter: $f) { stepSeconds total { p50Us p90Us p95Us p99Us } upstream { p50Us p90Us p95Us p99Us } overTime { t p50Us p90Us p95Us p99Us } }
     top(filter: $f, dimension: $dim, limit: 10) { key requests bytes p95Us }
+    byHost: top(filter: $all, dimension: PROXY_HOST, limit: 100) { key requests bytes p95Us }
     ingest { datagramsReceived droppedReceive droppedParse parseErrors truncated rowsAppended rowsLost rowsOutOfRange flushErrors lastFlushMs rowsPerSecond }
   }`;
 
@@ -64,6 +74,7 @@
     status: { stepSeconds: number; byStatus: { status: number; count: number }[]; overTime: { t: number; c1xx: number; c2xx: number; c3xx: number; c4xx: number; c5xx: number }[] };
     latency: { stepSeconds: number; total: Q; upstream: Q; overTime: ({ t: number } & Q)[] };
     top: { key: string | null; requests: number; bytes: number; p95Us: number | null }[];
+    byHost: { key: string | null; requests: number; bytes: number; p95Us: number | null }[];
     ingest: { datagramsReceived: number; droppedReceive: number; droppedParse: number; parseErrors: number; truncated: number; rowsAppended: number; rowsLost: number; rowsOutOfRange: number; flushErrors: number; lastFlushMs: number; rowsPerSecond: number };
   }
 
@@ -73,10 +84,10 @@
   let nodeProblems = $state<NodeReport[]>([]);
   let combined = $state(0);
 
-  async function load(f: Record<string, unknown>, d: string, nodes: string) {
+  async function load(f: Record<string, unknown>, all: Record<string, unknown>, d: string, nodes: string) {
     const mine = ++seq;
     try {
-      const res = await gqlNodes<DashboardData>(DASHBOARD, { f, dim: d.toUpperCase() }, nodes);
+      const res = await gqlNodes<DashboardData>(DASHBOARD, { f, all, dim: d.toUpperCase() }, nodes);
       if (mine !== seq) return; // a newer request superseded this one
       const data = res.data;
       nodeProblems = res.nodes.filter((n) => !n.ok);
@@ -91,6 +102,7 @@
       latency = { step_seconds: data.latency.stepSeconds, total: quantiles(data.latency.total), upstream: quantiles(data.latency.upstream),
         over_time: data.latency.overTime.map((b) => ({ t: b.t, ...quantiles(b) })) };
       top = data.top.map((t) => ({ key: t.key, requests: t.requests, bytes: t.bytes, p95_us: t.p95Us }));
+      byHost = data.byHost.map((t) => ({ key: t.key, requests: t.requests, bytes: t.bytes, p95_us: t.p95Us }));
       const ig = data.ingest;
       ingest = {
         ingest: { datagrams_received: ig.datagramsReceived, dropped_recv: ig.droppedReceive, dropped_parse: ig.droppedParse, parse_errors: ig.parseErrors, truncated: ig.truncated },
@@ -110,12 +122,13 @@
 
   $effect(() => {
     const f = filter;
+    const all = filterAllHosts;
     const d = dim;
     const nodes = nodesParam();
     loading = true;
-    load(f, d, nodes);
+    load(f, all, d, nodes);
     if (!refresh) return;
-    const timer = setInterval(() => load(f, d, nodes), 10_000);
+    const timer = setInterval(() => load(f, all, d, nodes), 10_000);
     return () => clearInterval(timer);
   });
 
@@ -171,6 +184,17 @@
   const dropped = $derived(ingest ? ingest.ingest.dropped_recv + ingest.ingest.dropped_parse + ingest.writer.rows_lost : 0);
   const hostLabel = (h: HostRef) => h.domains[0] + (h.domains.length > 1 ? ` +${h.domains.length - 1}` : '');
   const topMax = $derived(Math.max(1, ...top.map((t) => t.requests)));
+
+  // Each proxy host's share of the requests in view.
+  const hostTotal = $derived(byHost.reduce((n, r) => n + r.requests, 0));
+  const hostMax = $derived(Math.max(1, ...byHost.map((r) => r.requests)));
+  const hostRows = $derived(allHosts ? byHost : byHost.slice(0, 8));
+  function hostName(key: string | null): string {
+    const id = Number(key);
+    if (!id) return 'Redirection and 404 hosts';
+    const h = hosts.find((x) => x.id === id);
+    return h ? hostLabel(h) : `Host ${id} (deleted)`;
+  }
 
   function drill(row: TopRow) {
     if (dim === 'path' && row.key) pathPrefix = row.key;
@@ -235,6 +259,42 @@
   <div class="card tile"><div class="label">Data sent</div><div class="value num">{bytes(summary?.bytes)}</div>
     <div class="sub num">about {short(summary?.unique_clients)} distinct clients</div></div>
 </div>
+
+<section class="card flush">
+  <header class="spread">
+    <div class="row" style="align-items:baseline;gap:8px"><h2>Traffic by proxy host</h2><p class="muted">share of requests{statusClass ? `, ${statusClass}xx only` : ''}{pathPrefix ? ', this path only' : ''}</p></div>
+    {#if hostId}<button class="small" onclick={() => (hostId = 0)}>Show all hosts</button>{/if}
+  </header>
+  {#if byHost.length}
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Proxy host</th><th class="right">Share</th><th class="right">Requests</th><th class="right">Data</th><th class="right">95th</th></tr></thead>
+        <tbody>
+          {#each hostRows as row (row.key)}
+            <tr class:picked={hostId !== 0 && Number(row.key) === hostId}>
+              <td class="keycell">
+                <!-- The bar encodes magnitude; the percentage beside it states it. -->
+                <div class="bar" style="width:{(row.requests / hostMax) * 100}%"></div>
+                {#if Number(row.key)}
+                  <button class="link key" title="Show only this host" onclick={() => (hostId = Number(row.key))}>{hostName(row.key)}</button>
+                {:else}
+                  <span class="key">{hostName(row.key)}</span>
+                {/if}
+              </td>
+              <td class="right num nowrap share">{percent(row.requests / hostTotal)}</td>
+              <td class="right num nowrap">{num(row.requests)}</td>
+              <td class="right num nowrap">{bytes(row.bytes)}</td>
+              <td class="right num nowrap">{micros(row.p95_us)}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
+    {#if byHost.length > 8}
+      <p class="more"><button class="link" onclick={() => (allHosts = !allHosts)}>{allHosts ? 'Show the top 8' : `Show all ${byHost.length} hosts`}</button></p>
+    {/if}
+  {:else}<div class="empty">{loading ? 'Loading...' : 'No requests in this range.'}</div>{/if}
+</section>
 
 <div class="grid2">
   <section class="card">
@@ -353,5 +413,8 @@
   table.plain td { padding: 6px 0; }
   .keycell { position: relative; max-width: 0; width: 60%; }
   .keycell .bar { position: absolute; left: 8px; top: 5px; bottom: 5px; background: color-mix(in srgb, var(--series-1) 16%, transparent); border-radius: 0 4px 4px 0; pointer-events: none; }
+  .share { font-weight: 650; }
+  tr.picked > td { background: var(--accent-soft); }
+  .more { margin: 0; padding: 8px 16px; border-top: 1px solid var(--border); font-size: 13px; }
   .key { position: relative; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; max-width: 100%; }
 </style>

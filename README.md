@@ -104,8 +104,9 @@ sets up. To build from source, see [Building](#building).
 - **Live state per proxy host:** up, failing or down, judged from the last 20
   requests the host received (502 and 504 answers mean the backend did not
   respond).
-- **Analytics** from nginx's access log: requests, errors, response times,
-  status codes, top paths and clients, and the raw request log. Data is kept
+- **Analytics** from nginx's access log: each proxy host's share of the
+  traffic, requests, errors, response times, status codes, top paths and
+  clients, and the raw request log. Data is kept
   for 72 hours by default.
 - **nginx control:** live status, start, stop, restart, reload, log download,
   and a history of configuration changes with rollback.

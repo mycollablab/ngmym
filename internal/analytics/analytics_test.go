@@ -394,6 +394,11 @@ func TestHostHealth(t *testing.T) {
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("host health:\n got %+v\nwant %+v", got, want)
 	}
+	// Traffic by proxy host: one row per host id, busiest first.
+	top, err := f.q.Top(ctx, Filter{From: now.Add(-time.Hour), To: now.Add(time.Second)}, "proxy_host", 10)
+	if err != nil || len(top) != 3 || *top[0].Key != "1" || top[0].Requests != 120 || *top[1].Key != "2" || top[1].Requests != 20 || *top[2].Key != "3" {
+		t.Errorf("top by proxy host: %+v %v", top, err)
+	}
 	// A scoped account sees its own hosts only.
 	got, _ = f.q.HostHealth(ctx, Filter{From: now.Add(-time.Hour), To: now.Add(time.Second), HostIDs: []uint32{3}}, 20)
 	if len(got) != 1 || got[0].HostID != 3 {
