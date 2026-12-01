@@ -1,0 +1,3500 @@
+{
+ "info": {
+  "name": "ngmym API",
+  "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+  "description": "The REST and GraphQL API of ngmym (https://github.com/mycollablab/ngmym).\n\nSet two collection variables before you start:\n\n- base_url: the address of your ngmym, such as https://ngmym.example.com\n- token: an API token, created under Settings in the web interface. A token with scope read can only look; write can change things. A token can do no more than the account that made it.\n\nWith the installer's self-signed certificate, switch off SSL certificate verification in Postman's settings, or give the admin interface a trusted certificate.\n\nCreate requests store the new object's id in a variable (host_id, stream_id and so on), which the Get, Update and Delete requests next to them use. Requests that change the configuration apply it to nginx straight away."
+ },
+ "auth": {
+  "type": "bearer",
+  "bearer": [
+   {
+    "key": "token",
+    "value": "{{token}}",
+    "type": "string"
+   }
+  ]
+ },
+ "variable": [
+  {
+   "key": "base_url",
+   "value": "https://ngmym.example.com"
+  },
+  {
+   "key": "token",
+   "value": ""
+  },
+  {
+   "key": "host_id",
+   "value": ""
+  },
+  {
+   "key": "redirection_id",
+   "value": ""
+  },
+  {
+   "key": "dead_host_id",
+   "value": ""
+  },
+  {
+   "key": "stream_id",
+   "value": ""
+  },
+  {
+   "key": "access_list_id",
+   "value": ""
+  },
+  {
+   "key": "certificate_id",
+   "value": ""
+  },
+  {
+   "key": "ca_id",
+   "value": ""
+  },
+  {
+   "key": "dns_credential_id",
+   "value": ""
+  },
+  {
+   "key": "revision_id",
+   "value": ""
+  },
+  {
+   "key": "token_id",
+   "value": ""
+  },
+  {
+   "key": "user_id",
+   "value": ""
+  },
+  {
+   "key": "node_id",
+   "value": ""
+  }
+ ],
+ "item": [
+  {
+   "name": "Start here",
+   "description": "Check the connection and the token.",
+   "item": [
+    {
+     "name": "Health",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/healthz",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "healthz"
+       ]
+      },
+      "description": "Answers without a token.",
+      "auth": {
+       "type": "noauth"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Who am I",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/auth/me",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "auth",
+        "me"
+       ]
+      },
+      "description": "The account behind the token and what it may do."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Proxy hosts",
+   "item": [
+    {
+     "name": "List",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/proxy-hosts",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "proxy-hosts"
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Create",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/proxy-hosts",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "proxy-hosts"
+       ]
+      },
+      "description": "Adds a host and applies it to nginx. The answer carries the host and the result of the apply. If nginx rejects the host, nothing is saved (422).",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"domains\": [\n    \"app.example.com\"\n  ],\n  \"forward_scheme\": \"http\",\n  \"upstreams\": [\n    {\n      \"host\": \"10.0.0.11\",\n      \"port\": 3000\n    }\n  ],\n  \"certificate_id\": null,\n  \"access_list_id\": null,\n  \"enabled\": true\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));",
+         "const j = pm.response.json(); pm.collectionVariables.set('host_id', (j.item || j).id);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Get",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/proxy-hosts/{{host_id}}",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "proxy-hosts",
+        "{{host_id}}"
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Update",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/proxy-hosts/{{host_id}}",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "proxy-hosts",
+        "{{host_id}}"
+       ]
+      },
+      "description": "Send the whole host. Here: a second domain and a backup backend.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"domains\": [\n    \"app.example.com\",\n    \"www.app.example.com\"\n  ],\n  \"forward_scheme\": \"http\",\n  \"upstreams\": [\n    {\n      \"host\": \"10.0.0.11\",\n      \"port\": 3000\n    },\n    {\n      \"host\": \"10.0.0.12\",\n      \"port\": 3000,\n      \"backup\": true\n    }\n  ],\n  \"certificate_id\": null,\n  \"access_list_id\": null,\n  \"enabled\": true\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Purge cache",
+     "request": {
+      "method": "POST",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/proxy-hosts/{{host_id}}/purge-cache",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "proxy-hosts",
+        "{{host_id}}",
+        "purge-cache"
+       ]
+      },
+      "description": "Empties the response cache of a host that has caching on; 400 for a host without."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Delete",
+     "request": {
+      "method": "DELETE",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/proxy-hosts/{{host_id}}",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "proxy-hosts",
+        "{{host_id}}"
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Redirection hosts",
+   "description": "",
+   "item": [
+    {
+     "name": "List",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/redirection-hosts",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "redirection-hosts"
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Create",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/redirection-hosts",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "redirection-hosts"
+       ]
+      },
+      "description": "The change is applied to nginx at once. If nginx rejects it, nothing is saved and the answer is 422 with nginx's message.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"domains\": [\n    \"old.example.com\"\n  ],\n  \"forward_scheme\": \"https\",\n  \"forward_domain\": \"new.example.com\",\n  \"http_code\": 301,\n  \"preserve_path\": true,\n  \"certificate_id\": null,\n  \"enabled\": true\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));",
+         "const j = pm.response.json(); pm.collectionVariables.set('redirection_id', (j.item || j).id);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Update",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/redirection-hosts/{{redirection_id}}",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "redirection-hosts",
+        "{{redirection_id}}"
+       ]
+      },
+      "description": "Send the whole object.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"domains\": [\n    \"old.example.com\"\n  ],\n  \"forward_scheme\": \"https\",\n  \"forward_domain\": \"new.example.com\",\n  \"http_code\": 302,\n  \"preserve_path\": false,\n  \"certificate_id\": null,\n  \"enabled\": true\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Delete",
+     "request": {
+      "method": "DELETE",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/redirection-hosts/{{redirection_id}}",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "redirection-hosts",
+        "{{redirection_id}}"
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "404 hosts",
+   "description": "",
+   "item": [
+    {
+     "name": "List",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/dead-hosts",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "dead-hosts"
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Create",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/dead-hosts",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "dead-hosts"
+       ]
+      },
+      "description": "The change is applied to nginx at once. If nginx rejects it, nothing is saved and the answer is 422 with nginx's message.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"domains\": [\n    \"retired.example.com\"\n  ],\n  \"certificate_id\": null,\n  \"enabled\": true\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));",
+         "const j = pm.response.json(); pm.collectionVariables.set('dead_host_id', (j.item || j).id);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Update",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/dead-hosts/{{dead_host_id}}",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "dead-hosts",
+        "{{dead_host_id}}"
+       ]
+      },
+      "description": "Send the whole object.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"domains\": [\n    \"retired.example.com\"\n  ],\n  \"certificate_id\": null,\n  \"enabled\": false\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Delete",
+     "request": {
+      "method": "DELETE",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/dead-hosts/{{dead_host_id}}",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "dead-hosts",
+        "{{dead_host_id}}"
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Streams",
+   "description": "Raw TCP and UDP forwarding. Needs nginx's stream module.",
+   "item": [
+    {
+     "name": "List",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/streams",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "streams"
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Create",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/streams",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "streams"
+       ]
+      },
+      "description": "The change is applied to nginx at once. If nginx rejects it, nothing is saved and the answer is 422 with nginx's message.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"listen_port\": 15432,\n  \"tcp\": true,\n  \"udp\": false,\n  \"forward_host\": \"db.internal\",\n  \"forward_port\": 5432,\n  \"enabled\": true\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));",
+         "const j = pm.response.json(); pm.collectionVariables.set('stream_id', (j.item || j).id);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Update",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/streams/{{stream_id}}",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "streams",
+        "{{stream_id}}"
+       ]
+      },
+      "description": "Send the whole object.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"listen_port\": 15432,\n  \"tcp\": true,\n  \"udp\": false,\n  \"forward_host\": \"10.0.0.8\",\n  \"forward_port\": 5432,\n  \"enabled\": true\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Delete",
+     "request": {
+      "method": "DELETE",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/streams/{{stream_id}}",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "streams",
+        "{{stream_id}}"
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Access lists",
+   "description": "Restrict hosts by visitor address, by login, or both. Assign a list to a proxy host with access_list_id.",
+   "item": [
+    {
+     "name": "List",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/access-lists",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "access-lists"
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Create",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/access-lists",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "access-lists"
+       ]
+      },
+      "description": "The change is applied to nginx at once. If nginx rejects it, nothing is saved and the answer is 422 with nginx's message.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"name\": \"Office\",\n  \"satisfy_any\": false,\n  \"rules\": [\n    {\n      \"action\": \"allow\",\n      \"cidr\": \"10.0.0.0/8\"\n    }\n  ],\n  \"users\": []\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));",
+         "const j = pm.response.json(); pm.collectionVariables.set('access_list_id', (j.item || j).id);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Update",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/access-lists/{{access_list_id}}",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "access-lists",
+        "{{access_list_id}}"
+       ]
+      },
+      "description": "Send the whole object.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"name\": \"Office\",\n  \"satisfy_any\": false,\n  \"rules\": [\n    {\n      \"action\": \"allow\",\n      \"cidr\": \"10.0.0.0/8\"\n    },\n    {\n      \"action\": \"allow\",\n      \"cidr\": \"192.168.0.0/16\"\n    }\n  ],\n  \"users\": [\n    {\n      \"username\": \"alex\",\n      \"password\": \"choose a long password\"\n    }\n  ]\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Delete",
+     "request": {
+      "method": "DELETE",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/access-lists/{{access_list_id}}",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "access-lists",
+        "{{access_list_id}}"
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Certificates",
+   "item": [
+    {
+     "name": "List",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/certificates",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "certificates"
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Request from Let's Encrypt (DNS validation)",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/certificates",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "certificates"
+       ]
+      },
+      "description": "Queues the request and answers at once; poll Get until status is valid, or read last_error. Wildcards need the dns-01 challenge and a DNS credential. A wildcard does not cover the bare domain: ask for both names.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"domains\": [\"*.example.com\", \"example.com\"],\n  \"email\": \"admin@example.com\",\n  \"ca\": \"letsencrypt\",\n  \"challenge\": \"dns-01\",\n  \"dns_credential_id\": {{dns_credential_id}}\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));",
+         "const j = pm.response.json(); pm.collectionVariables.set('certificate_id', (j.item || j).id);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Request from Let's Encrypt (HTTP validation)",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/certificates",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "certificates"
+       ]
+      },
+      "description": "The domain must already reach this server on port 80 from the internet.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"domains\": [\n    \"app.example.com\"\n  ],\n  \"email\": \"admin@example.com\",\n  \"challenge\": \"http-01\"\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));",
+         "const j = pm.response.json(); pm.collectionVariables.set('certificate_id', (j.item || j).id);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Upload a certificate",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/certificates/custom",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "certificates",
+        "custom"
+       ]
+      },
+      "description": "The certificate followed by its intermediates, and its private key, both as PEM.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"name\": \"example.com\",\n  \"certificate\": \"-----BEGIN CERTIFICATE-----\\n...\\n-----END CERTIFICATE-----\\n\",\n  \"key\": \"-----BEGIN PRIVATE KEY-----\\n...\\n-----END PRIVATE KEY-----\\n\"\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));",
+         "const j = pm.response.json(); pm.collectionVariables.set('certificate_id', (j.item || j).id);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Get",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/certificates/{{certificate_id}}",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "certificates",
+        "{{certificate_id}}"
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Renew now",
+     "request": {
+      "method": "POST",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/certificates/{{certificate_id}}/renew",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "certificates",
+        "{{certificate_id}}",
+        "renew"
+       ]
+      },
+      "description": "Also retries a request that failed."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Delete",
+     "request": {
+      "method": "DELETE",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/certificates/{{certificate_id}}",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "certificates",
+        "{{certificate_id}}"
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Certificate authorities and DNS",
+   "item": [
+    {
+     "name": "List certificate authorities",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/acme-cas",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "acme-cas"
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Add a certificate authority",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/acme-cas",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "acme-cas"
+       ]
+      },
+      "description": "Any authority that speaks ACME. eab_kid and eab_hmac are for those that ask for external account binding.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"name\": \"zerossl\",\n  \"label\": \"ZeroSSL\",\n  \"directory_url\": \"https://acme.zerossl.com/v2/DV90\",\n  \"eab_kid\": \"\",\n  \"eab_hmac\": \"\"\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));",
+         "const j = pm.response.json(); pm.collectionVariables.set('ca_id', (j.item || j).id);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Delete a certificate authority",
+     "request": {
+      "method": "DELETE",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/acme-cas/{{ca_id}}",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "acme-cas",
+        "{{ca_id}}"
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "List DNS providers",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/dns-providers",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "dns-providers"
+       ]
+      },
+      "description": "The providers a DNS credential can be made for, with the fields each one takes."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Reload DNS provider plugins",
+     "request": {
+      "method": "POST",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/dns-providers/reload",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "dns-providers",
+        "reload"
+       ]
+      },
+      "description": "Picks up plugins added to the plugins directory."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "List DNS credentials",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/dns-credentials",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "dns-credentials"
+       ]
+      },
+      "description": "Secret values are never returned."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Add a DNS credential (Route 53)",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/dns-credentials",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "dns-credentials"
+       ]
+      },
+      "description": "Stored encrypted.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"name\": \"AWS\",\n  \"provider\": \"route53\",\n  \"config\": {\n    \"access_key_id\": \"AKIA...\",\n    \"secret_access_key\": \"...\",\n    \"region\": \"\",\n    \"hosted_zone_id\": \"\"\n  }\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));",
+         "const j = pm.response.json(); pm.collectionVariables.set('dns_credential_id', (j.item || j).id);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Delete a DNS credential",
+     "request": {
+      "method": "DELETE",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/dns-credentials/{{dns_credential_id}}",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "dns-credentials",
+        "{{dns_credential_id}}"
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "nginx",
+   "item": [
+    {
+     "name": "Status",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/nginx/status",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "nginx",
+        "status"
+       ]
+      },
+      "description": "Whether nginx runs, which generation it serves, and its connection counts."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Apply now",
+     "request": {
+      "method": "POST",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/nginx/apply",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "nginx",
+        "apply"
+       ]
+      },
+      "description": "Renders the configuration again and reloads nginx. Also ends the hold a rollback leaves."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Configuration history",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/nginx/revisions",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "nginx",
+        "revisions"
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Roll back to a revision",
+     "request": {
+      "method": "POST",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/nginx/revisions/{{revision_id}}/rollback",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "nginx",
+        "revisions",
+        "{{revision_id}}",
+        "rollback"
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Get options",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/nginx/options",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "nginx",
+        "options"
+       ]
+      },
+      "description": "The server-wide nginx options."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Reload",
+     "request": {
+      "method": "POST",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/nginx/reload",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "nginx",
+        "reload"
+       ]
+      },
+      "description": "Administrators only."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Restart",
+     "request": {
+      "method": "POST",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/nginx/restart",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "nginx",
+        "restart"
+       ]
+      },
+      "description": "Administrators only. Drops open connections."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Stop",
+     "request": {
+      "method": "POST",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/nginx/stop",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "nginx",
+        "stop"
+       ]
+      },
+      "description": "Administrators only. Every site goes offline, and so does the admin interface, which is served through nginx."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Start",
+     "request": {
+      "method": "POST",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/nginx/start",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "nginx",
+        "start"
+       ]
+      },
+      "description": "Administrators only. Use ngmym's direct address (by default http://127.0.0.1:8181) while nginx is stopped."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "List log files",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/nginx/logs",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "nginx",
+        "logs"
+       ]
+      },
+      "description": "Administrators only."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Download a log file",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/nginx/logs/error.log",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "nginx",
+        "logs",
+        "error.log"
+       ]
+      },
+      "description": "Administrators only."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Stream status",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/streams/status",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "streams",
+        "status"
+       ]
+      },
+      "description": "Whether TCP and UDP forwarding is available on this server."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Error pages",
+   "description": "Custom pages by status code. Administrators only.",
+   "item": [
+    {
+     "name": "List",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/error-pages",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "error-pages"
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Set the page for 502",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/error-pages/502",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "error-pages",
+        "502"
+       ]
+      },
+      "description": "HTML. Scripts and outside resources are blocked when it is served: style it inline.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"body\": \"<!doctype html><title>Back soon</title><h1>We will be right back</h1>\"\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Remove the page for 502",
+     "request": {
+      "method": "DELETE",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/error-pages/502",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "error-pages",
+        "502"
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Analytics",
+   "description": "Read from nginx's access log. Not available in the lite build or with analytics switched off.",
+   "item": [
+    {
+     "name": "Summary",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/analytics/summary?from=-6h",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "analytics",
+        "summary"
+       ],
+       "query": [
+        {
+         "key": "from",
+         "value": "-6h",
+         "description": "Start: RFC 3339 or relative to now. Default -1h."
+        },
+        {
+         "key": "to",
+         "value": "now",
+         "description": "End. Default now.",
+         "disabled": true
+        },
+        {
+         "key": "host_id",
+         "value": "{{host_id}}",
+         "description": "Only this proxy host.",
+         "disabled": true
+        },
+        {
+         "key": "status_class",
+         "value": "5",
+         "description": "2, 3, 4 or 5.",
+         "disabled": true
+        },
+        {
+         "key": "method",
+         "value": "GET",
+         "disabled": true
+        },
+        {
+         "key": "path_prefix",
+         "value": "/api",
+         "disabled": true
+        },
+        {
+         "key": "nodes",
+         "value": "all",
+         "description": "In a cluster: node ids separated by commas, or all. Default: this node.",
+         "disabled": true
+        }
+       ]
+      },
+      "description": "Requests, errors, data sent, distinct clients and response time percentiles for the range."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Time series",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/analytics/timeseries?metric=requests&from=-6h",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "analytics",
+        "timeseries"
+       ],
+       "query": [
+        {
+         "key": "metric",
+         "value": "requests",
+         "description": "requests, bytes, p95 or errors"
+        },
+        {
+         "key": "from",
+         "value": "-6h",
+         "description": "Start: RFC 3339 or relative to now. Default -1h."
+        },
+        {
+         "key": "to",
+         "value": "now",
+         "description": "End. Default now.",
+         "disabled": true
+        },
+        {
+         "key": "host_id",
+         "value": "{{host_id}}",
+         "description": "Only this proxy host.",
+         "disabled": true
+        },
+        {
+         "key": "status_class",
+         "value": "5",
+         "description": "2, 3, 4 or 5.",
+         "disabled": true
+        },
+        {
+         "key": "method",
+         "value": "GET",
+         "disabled": true
+        },
+        {
+         "key": "path_prefix",
+         "value": "/api",
+         "disabled": true
+        },
+        {
+         "key": "nodes",
+         "value": "all",
+         "description": "In a cluster: node ids separated by commas, or all. Default: this node.",
+         "disabled": true
+        }
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Status codes",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/analytics/status?from=-6h",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "analytics",
+        "status"
+       ],
+       "query": [
+        {
+         "key": "from",
+         "value": "-6h",
+         "description": "Start: RFC 3339 or relative to now. Default -1h."
+        },
+        {
+         "key": "to",
+         "value": "now",
+         "description": "End. Default now.",
+         "disabled": true
+        },
+        {
+         "key": "host_id",
+         "value": "{{host_id}}",
+         "description": "Only this proxy host.",
+         "disabled": true
+        },
+        {
+         "key": "status_class",
+         "value": "5",
+         "description": "2, 3, 4 or 5.",
+         "disabled": true
+        },
+        {
+         "key": "method",
+         "value": "GET",
+         "disabled": true
+        },
+        {
+         "key": "path_prefix",
+         "value": "/api",
+         "disabled": true
+        },
+        {
+         "key": "nodes",
+         "value": "all",
+         "description": "In a cluster: node ids separated by commas, or all. Default: this node.",
+         "disabled": true
+        }
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Response times",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/analytics/latency?from=-6h",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "analytics",
+        "latency"
+       ],
+       "query": [
+        {
+         "key": "from",
+         "value": "-6h",
+         "description": "Start: RFC 3339 or relative to now. Default -1h."
+        },
+        {
+         "key": "to",
+         "value": "now",
+         "description": "End. Default now.",
+         "disabled": true
+        },
+        {
+         "key": "host_id",
+         "value": "{{host_id}}",
+         "description": "Only this proxy host.",
+         "disabled": true
+        },
+        {
+         "key": "status_class",
+         "value": "5",
+         "description": "2, 3, 4 or 5.",
+         "disabled": true
+        },
+        {
+         "key": "method",
+         "value": "GET",
+         "disabled": true
+        },
+        {
+         "key": "path_prefix",
+         "value": "/api",
+         "disabled": true
+        },
+        {
+         "key": "nodes",
+         "value": "all",
+         "description": "In a cluster: node ids separated by commas, or all. Default: this node.",
+         "disabled": true
+        }
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Top",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/analytics/top?dim=path&limit=20&from=-6h",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "analytics",
+        "top"
+       ],
+       "query": [
+        {
+         "key": "dim",
+         "value": "path",
+         "description": "path, host, client_ip, user_agent, referer or upstream_addr"
+        },
+        {
+         "key": "limit",
+         "value": "20",
+         "description": "1 to 100"
+        },
+        {
+         "key": "from",
+         "value": "-6h",
+         "description": "Start: RFC 3339 or relative to now. Default -1h."
+        },
+        {
+         "key": "to",
+         "value": "now",
+         "description": "End. Default now.",
+         "disabled": true
+        },
+        {
+         "key": "host_id",
+         "value": "{{host_id}}",
+         "description": "Only this proxy host.",
+         "disabled": true
+        },
+        {
+         "key": "status_class",
+         "value": "5",
+         "description": "2, 3, 4 or 5.",
+         "disabled": true
+        },
+        {
+         "key": "method",
+         "value": "GET",
+         "disabled": true
+        },
+        {
+         "key": "path_prefix",
+         "value": "/api",
+         "disabled": true
+        },
+        {
+         "key": "nodes",
+         "value": "all",
+         "description": "In a cluster: node ids separated by commas, or all. Default: this node.",
+         "disabled": true
+        }
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Request log",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/analytics/requests?limit=100&from=-6h",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "analytics",
+        "requests"
+       ],
+       "query": [
+        {
+         "key": "limit",
+         "value": "100",
+         "description": "1 to 1000"
+        },
+        {
+         "key": "before",
+         "value": "",
+         "disabled": true
+        },
+        {
+         "key": "from",
+         "value": "-6h",
+         "description": "Start: RFC 3339 or relative to now. Default -1h."
+        },
+        {
+         "key": "to",
+         "value": "now",
+         "description": "End. Default now.",
+         "disabled": true
+        },
+        {
+         "key": "host_id",
+         "value": "{{host_id}}",
+         "description": "Only this proxy host.",
+         "disabled": true
+        },
+        {
+         "key": "status_class",
+         "value": "5",
+         "description": "2, 3, 4 or 5.",
+         "disabled": true
+        },
+        {
+         "key": "method",
+         "value": "GET",
+         "disabled": true
+        },
+        {
+         "key": "path_prefix",
+         "value": "/api",
+         "disabled": true
+        },
+        {
+         "key": "nodes",
+         "value": "all",
+         "description": "In a cluster: node ids separated by commas, or all. Default: this node.",
+         "disabled": true
+        }
+       ]
+      },
+      "description": "Newest first. Pass the answer's next value as before to get the following page."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Ingest health",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/analytics/ingest",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "analytics",
+        "ingest"
+       ]
+      },
+      "description": "How many log lines arrived, were stored or were lost."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "GraphQL query",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/graphql",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "graphql"
+       ]
+      },
+      "description": "Several questions in one request. The schema is at /api/graphql/schema.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"query\": \"query Overview($f: Filter) {\\n  summary(filter: $f) { requests errorRate uniqueClients }\\n  top(filter: $f, dimension: PATH, limit: 5) { key requests }\\n  hosts { id domains }\\n}\",\n  \"variables\": {\n    \"f\": {\n      \"from\": \"-6h\"\n    }\n  }\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "GraphQL schema",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/graphql/schema",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "graphql",
+        "schema"
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Prometheus metrics",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/metrics",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "metrics"
+       ]
+      },
+      "description": "For a Prometheus scrape job, with a read-only token."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Cluster",
+   "description": "Several servers with one shared configuration.",
+   "item": [
+    {
+     "name": "Status",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/cluster",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "cluster"
+       ]
+      },
+      "description": "The nodes and whether their configurations agree."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Create a cluster",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/cluster",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "cluster"
+       ]
+      },
+      "description": "Makes this server the first node. url is the address other nodes reach it at.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"name\": \"node-1\",\n  \"url\": \"https://ngmym-1.example.com\"\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Get a join token",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/cluster/token",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "cluster",
+        "token"
+       ]
+      },
+      "description": "Hand it to the server that should join. Treat it like a password."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Join a cluster",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/cluster/join",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "cluster",
+        "join"
+       ]
+      },
+      "description": "Run on the joining server. Its own configuration is replaced by the cluster's, which replace_configuration has to acknowledge.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"token\": \"ngmymjoin_...\",\n  \"name\": \"node-2\",\n  \"url\": \"https://ngmym-2.example.com\",\n  \"replace_configuration\": true\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Synchronize now",
+     "request": {
+      "method": "POST",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/cluster/sync",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "cluster",
+        "sync"
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Choose the node that issues certificates",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/cluster/certificate-node",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "cluster",
+        "certificate-node"
+       ]
+      },
+      "description": "",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"id\": \"{{node_id}}\"\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Remove a node",
+     "request": {
+      "method": "DELETE",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/cluster/nodes/{{node_id}}",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "cluster",
+        "nodes",
+        "{{node_id}}"
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Leave the cluster",
+     "request": {
+      "method": "POST",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/cluster/leave",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "cluster",
+        "leave"
+       ]
+      },
+      "description": "Run on the node that leaves. It keeps a copy of the configuration."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Account and administration",
+   "item": [
+    {
+     "name": "Settings",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/settings",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "settings"
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Change analytics retention",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/settings",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "settings"
+       ]
+      },
+      "description": "Administrators only.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"analytics_retention_hours\": 72\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Admin interface",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/admin-site",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "admin-site"
+       ]
+      },
+      "description": "Where the admin interface is served and who may reach it."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Change the admin interface",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/admin-site",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "admin-site"
+       ]
+      },
+      "description": "Administrators only. open true lets any address in; otherwise access_list_id names the access list whose addresses may (null: private networks). A change that would shut out your own address is refused.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"fqdn\": \"ngmym.example.com\",\n  \"port\": 443,\n  \"certificate_id\": null,\n  \"open\": false,\n  \"access_list_id\": null\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "List API tokens",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/tokens",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "tokens"
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Delete an API token",
+     "request": {
+      "method": "DELETE",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/tokens/{{token_id}}",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "tokens",
+        "{{token_id}}"
+       ]
+      },
+      "description": "Take the id from the list."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "List users",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/users",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "users"
+       ]
+      },
+      "description": "Administrators only."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Add a user",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/users",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "users"
+       ]
+      },
+      "description": "roles: config_read, config_write, analytics. scope limits the account to domains; leave it empty for everything.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"email\": \"sam@example.com\",\n  \"name\": \"Sam\",\n  \"password\": \"choose a long password\",\n  \"is_admin\": false,\n  \"roles\": [\n    \"config_write\",\n    \"analytics\"\n  ],\n  \"scope\": [\n    \"*.example.com\"\n  ]\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));",
+         "const j = pm.response.json(); pm.collectionVariables.set('user_id', (j.item || j).id);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Change a user",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/users/{{user_id}}",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "users",
+        "{{user_id}}"
+       ]
+      },
+      "description": "disabled true also ends the account's sessions and tokens.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"is_admin\": false,\n  \"roles\": [\n    \"config_read\"\n  ],\n  \"scope\": [],\n  \"disabled\": true\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Delete a user",
+     "request": {
+      "method": "DELETE",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/users/{{user_id}}",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "users",
+        "{{user_id}}"
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Activity log",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/audit",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "audit"
+       ]
+      },
+      "description": "Every change made through ngmym, newest first. Administrators only."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Browser sessions",
+   "description": "What the web interface uses instead of a token: a session cookie. Every request that changes something must then carry the header X-Requested-With (any value). Scripts should use a token.",
+   "item": [
+    {
+     "name": "Sign in",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       },
+       {
+        "key": "X-Requested-With",
+        "value": "postman"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/auth/login",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "auth",
+        "login"
+       ]
+      },
+      "description": "Sets the session cookie.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"email\": \"admin@example.com\",\n  \"password\": \"...\"\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      },
+      "auth": {
+       "type": "noauth"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Create an API token",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       },
+       {
+        "key": "X-Requested-With",
+        "value": "postman"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/tokens",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "tokens"
+       ]
+      },
+      "description": "Only possible from a signed-in session, not with another token. The token is shown once, in this answer. scopes is read or write.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"name\": \"monitoring\",\n  \"scopes\": \"read\",\n  \"expires_in_days\": 90\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      },
+      "auth": {
+       "type": "noauth"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));",
+         "const j = pm.response.json(); pm.collectionVariables.set('token_id', (j.item || j).id);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Change your password",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       },
+       {
+        "key": "X-Requested-With",
+        "value": "postman"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/auth/password",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "auth",
+        "password"
+       ]
+      },
+      "description": "",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"current_password\": \"...\",\n  \"new_password\": \"...\"\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Sign out",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "X-Requested-With",
+        "value": "postman"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/auth/logout",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "auth",
+        "logout"
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
