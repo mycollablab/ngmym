@@ -683,7 +683,7 @@ func (m *Manager) issue(ctx context.Context, c store.Certificate) error {
 		return fmt.Errorf("write certificate files: %w", err)
 	}
 	// Renew after two thirds of the lifetime: day 60 of Let's Encrypt's 90.
-	renewAfter := leaf.NotBefore.Add(leaf.NotAfter.Sub(leaf.NotBefore) * 2 / 3)
+	renewAfter := renewTime(leaf.NotBefore, leaf.NotAfter)
 	sum := sha256.Sum256(leaf.Raw)
 	return m.st.CertificateIssued(ctx, c.ID, leaf.NotBefore.Unix(), leaf.NotAfter.Unix(), renewAfter.Unix(), hex.EncodeToString(sum[:]))
 }
@@ -754,4 +754,12 @@ func matchOwner(ref string, paths ...string) {
 			os.Chown(p, int(st.Uid), int(st.Gid))
 		}
 	}
+}
+
+// renewTime is when a certificate is due for renewal: after two thirds of
+// its validity, whatever that is. A 90-day certificate renews at day 60, a
+// 45-day one at day 30, a 6-day one at day 4. A third of the lifetime is
+// left for retries if the certificate authority cannot be reached.
+func renewTime(notBefore, notAfter time.Time) time.Time {
+	return notBefore.Add(notAfter.Sub(notBefore) * 2 / 3)
 }

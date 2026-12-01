@@ -95,7 +95,9 @@ sets up. To build from source, see [Building](#building).
   rate limits, security headers, TLS versions.
 - **Redirection hosts, 404 hosts, and TCP/UDP streams.**
 - **Certificates** from Let's Encrypt (HTTP or DNS validation), with automatic
-  renewal, or uploaded. Other ACME certificate authorities and DNS providers
+  renewal, or uploaded. A certificate is renewed after two thirds of its
+  validity, however long that is: a 90-day certificate at day 60, a 45-day
+  one at day 30. Other ACME certificate authorities and DNS providers
   can be added without rebuilding; see `deploy/plugins/README.md`.
 - **Access lists:** restrict a host by visitor address, by login, or both.
 - **Custom error pages** for any 4xx or 5xx status.

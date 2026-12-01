@@ -74,7 +74,7 @@ func (m *Manager) Adopt(ctx context.Context, r AdoptRequest) (store.Certificate,
 	// The same rule as for certificates ngmym issued: renew after two thirds
 	// of the lifetime. For an expired certificate that moment is long past,
 	// so it is renewed as soon as ngmym runs.
-	renewAfter := leaf.NotBefore.Add(leaf.NotAfter.Sub(leaf.NotBefore) * 2 / 3)
+	renewAfter := renewTime(leaf.NotBefore, leaf.NotAfter)
 	sum := sha256.Sum256(leaf.Raw)
 	if err := m.st.CertificateIssued(ctx, c.ID, leaf.NotBefore.Unix(), leaf.NotAfter.Unix(), renewAfter.Unix(), hex.EncodeToString(sum[:])); err != nil {
 		return c, false, err
