@@ -40,6 +40,13 @@ own nginx, without root, and each script's header says what it expects.
 `test/no-avx-check.sh` builds and tests the lite build and, with `--install`,
 checks a real installation. It is meant for machines whose CPU lacks AVX.
 
+## How changes get in
+
+`main` accepts changes only through pull requests, for maintainers too. A
+pull request can be merged when CI (x86-64 and arm64), the dependency checks
+and CodeQL have passed on it; history is kept linear, so merges are squashed
+or rebased. The rules are in `.github/rulesets/`.
+
 ## Conventions
 
 - `gofmt`, `go vet` and `npm run check` must be clean.
