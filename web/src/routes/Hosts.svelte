@@ -3,6 +3,9 @@
   import { auth, can, features, cluster, toast } from '../lib/state.svelte';
   import Modal from '../components/Modal.svelte';
   import OptionsForm from '../components/OptionsForm.svelte';
+  import TableHead from '../components/TableHead.svelte';
+  import SearchBox from '../components/SearchBox.svelte';
+  import { TableView, type Column } from '../lib/table.svelte';
 
   let hosts = $state<ProxyHost[]>([]);
   let certs = $state<Certificate[]>([]);
@@ -183,6 +186,21 @@
 
   const newHeader = (): Header => ({ direction: 'request', name: '', value: '' });
   const newLocation = (): Location => ({ match: '', forward_scheme: 'http', forward_host: '', forward_port: 80, advanced_config: '', headers: [] });
+
+  // ---- sorting and search ----
+  const view = new TableView();
+  const accessName = (h: ProxyHost) => (h.access_list_id ? (accessLists.find((a) => a.id === h.access_list_id)?.name ?? 'restricted') : '');
+  const stateText = (h: ProxyHost) => (h.enabled ? 'Enabled' : 'Disabled') + (refused[h.id] ? ' Not live' : '');
+  const columns: Column<ProxyHost>[] = [
+    { key: 'domains', label: 'Domains', sort: (h) => h.domains[0] },
+    { key: 'target', label: 'Forwards to', sort: (h) => target(h) },
+    { key: 'tls', label: 'TLS', sort: (h) => certFor(h)?.name },
+    { key: 'access', label: 'Access', sort: (h) => accessName(h) },
+    { key: 'state', label: 'State', sort: (h) => stateText(h) },
+    { key: 'actions', label: '' }
+  ];
+  const shown = $derived(view.apply(hosts, columns, (h) =>
+    [...h.domains, target(h), ...h.upstreams.map((u) => `${u.host}:${u.port}`), certFor(h)?.name ?? 'HTTP only', accessName(h) || 'Open', stateText(h)].join(' ')));
 </script>
 
 <div class="spread">
@@ -199,13 +217,15 @@
   </div>
 {/if}
 
+<SearchBox {view} shown={shown.length} total={hosts.length} placeholder="Search proxy hosts" />
+
 <div class="card flush">
-  {#if hosts.length}
+  {#if shown.length}
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Domains</th><th>Forwards to</th><th>TLS</th><th>Access</th><th>State</th><th></th></tr></thead>
+        <TableHead {view} columns={columns} />
         <tbody>
-          {#each hosts as h (h.id)}
+          {#each shown as h (h.id)}
             <tr>
               <td>
                 {#each h.domains as d}<div class="mono">{d}</div>{/each}
@@ -230,6 +250,8 @@
         </tbody>
       </table>
     </div>
+  {:else if hosts.length}
+    <div class="empty">Nothing matches "{view.query.trim()}". <button class="link" onclick={() => (view.query = '')}>Clear the search</button></div>
   {:else}
     <div class="empty">{loading ? 'Loading...' : 'No proxy hosts yet. Add one to start routing a domain to a backend.'}</div>
   {/if}

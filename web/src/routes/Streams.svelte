@@ -5,6 +5,9 @@
   // Streams are not tied to a domain, so they need an account without a domain limit.
   const writable = $derived(can.configWrite && can.everywhere);
   import Modal from '../components/Modal.svelte';
+  import TableHead from '../components/TableHead.svelte';
+  import SearchBox from '../components/SearchBox.svelte';
+  import { TableView, type Column } from '../lib/table.svelte';
 
   let rows = $state<Stream[]>([]);
   let enabled = $state(true);
@@ -78,6 +81,18 @@
   }
 
   const proto = (s: Stream) => [s.tcp ? 'TCP' : '', s.udp ? 'UDP' : ''].filter(Boolean).join(' and ');
+
+  // ---- sorting and search ----
+  const view = new TableView();
+  const columns: Column<Stream>[] = [
+    { key: 'port', label: 'Listens on', sort: (s) => s.listen_port },
+    { key: 'proto', label: 'Protocol', sort: (s) => proto(s) },
+    { key: 'target', label: 'Forwards to', sort: (s) => `${s.forward_host}:${s.forward_port}` },
+    { key: 'state', label: 'State', sort: (s) => (s.enabled ? 'Enabled' : 'Disabled') },
+    { key: 'actions', label: '' }
+  ];
+  const shown = $derived(view.apply(rows, columns, (s) =>
+    [`port ${s.listen_port}`, proto(s), `${s.forward_host}:${s.forward_port}`, s.enabled ? 'Enabled' : 'Disabled'].join(' ')));
 </script>
 
 <div class="spread">
@@ -96,13 +111,15 @@
   </div>
 {/if}
 
+<SearchBox {view} shown={shown.length} total={rows.length} placeholder="Search streams" />
+
 <div class="card flush">
-  {#if rows.length}
+  {#if shown.length}
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Listens on</th><th>Protocol</th><th>Forwards to</th><th>State</th><th></th></tr></thead>
+        <TableHead {view} columns={columns} />
         <tbody>
-          {#each rows as s (s.id)}
+          {#each shown as s (s.id)}
             <tr>
               <td class="num">port {s.listen_port}</td>
               <td>{proto(s)}</td>
@@ -118,6 +135,8 @@
         </tbody>
       </table>
     </div>
+  {:else if rows.length}
+    <div class="empty">Nothing matches "{view.query.trim()}". <button class="link" onclick={() => (view.query = '')}>Clear the search</button></div>
   {:else}
     <div class="empty">{loading ? 'Loading...' : 'No streams yet.'}</div>
   {/if}

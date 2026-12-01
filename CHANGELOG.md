@@ -5,6 +5,12 @@ binaries are attached to each release.
 
 ## Unreleased
 
+- Lists can be sorted and searched: proxy hosts, redirection hosts, 404
+  hosts, streams, access lists and certificates. Click a column header to
+  sort (again to reverse, a third time for the original order), and type in
+  the search box above the list to filter as you type. The search looks at
+  everything a row shows, such as domains, backend addresses, certificate and
+  access list names, and state.
 - Pages use the full width of the window. They were capped at 1280 pixels,
   which made wide tables such as the proxy hosts scroll sideways on a large
   screen.
