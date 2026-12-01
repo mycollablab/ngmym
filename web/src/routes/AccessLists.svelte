@@ -5,6 +5,9 @@
   // A list can protect any host, so changing one needs an account without a domain limit.
   const writable = $derived(can.configWrite && can.everywhere);
   import Modal from '../components/Modal.svelte';
+  import TableHead from '../components/TableHead.svelte';
+  import SearchBox from '../components/SearchBox.svelte';
+  import { TableView, type Column } from '../lib/table.svelte';
 
   // In the editor a user row remembers whether it already exists on the
   // server: an existing user may leave the password empty to keep it.
@@ -84,6 +87,17 @@
     if (a.users.length) parts.push(`${a.users.length} login${a.users.length === 1 ? '' : 's'}`);
     return parts.join(a.satisfy_any ? ' or ' : ' and ');
   }
+
+  // ---- sorting and search ----
+  const view = new TableView();
+  const columns: Column<AccessList>[] = [
+    { key: 'name', label: 'Name', sort: (a) => a.name },
+    { key: 'requires', label: 'Requires', sort: (a) => summary(a) },
+    { key: 'used', label: 'Used by', sort: (a) => a.used_by },
+    { key: 'actions', label: '' }
+  ];
+  const shown = $derived(view.apply(lists, columns, (a) =>
+    [a.name, summary(a), ...a.rules.map((r) => r.cidr), ...(a.users ?? []).map((u) => u.username), a.used_by ? '' : 'not in use'].join(' ')));
 </script>
 
 <div class="spread">
@@ -96,13 +110,15 @@
 
 {#if error}<div class="notice error" role="alert">{error}</div>{/if}
 
+<SearchBox {view} shown={shown.length} total={lists.length} placeholder="Search access lists" />
+
 <div class="card flush">
-  {#if lists.length}
+  {#if shown.length}
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Name</th><th>Requires</th><th>Used by</th><th></th></tr></thead>
+        <TableHead {view} columns={columns} />
         <tbody>
-          {#each lists as a (a.id)}
+          {#each shown as a (a.id)}
             <tr>
               <td style="font-weight:600">{a.name}</td>
               <td>{summary(a)}</td>
@@ -117,6 +133,8 @@
         </tbody>
       </table>
     </div>
+  {:else if lists.length}
+    <div class="empty">Nothing matches "{view.query.trim()}". <button class="link" onclick={() => (view.query = '')}>Clear the search</button></div>
   {:else}
     <div class="empty">{loading ? 'Loading...' : 'No access lists yet.'}</div>
   {/if}

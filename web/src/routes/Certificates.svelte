@@ -3,6 +3,9 @@
   import { auth, can, toast } from '../lib/state.svelte';
   import { date, relative } from '../lib/format';
   import Modal from '../components/Modal.svelte';
+  import TableHead from '../components/TableHead.svelte';
+  import SearchBox from '../components/SearchBox.svelte';
+  import { TableView, type Column } from '../lib/table.svelte';
 
   let certs = $state<Certificate[]>([]);
   let cas = $state<ACMECA[]>([]);
@@ -127,6 +130,19 @@
   const meta = (c: Certificate) => statusMeta[c.status] ?? { tone: '', label: c.status };
   const caLabel = (name: string) => cas.find((c) => c.name === name)?.label ?? name;
   const expiringSoon = (c: Certificate) => c.not_after != null && c.not_after - Date.now() / 1000 < 7 * 86400 && c.status !== 'expired';
+
+  // ---- sorting and search ----
+  const view = new TableView();
+  const issuer = (c: Certificate) => (c.source === 'custom' ? 'Uploaded' : `${caLabel(c.directory)} ${c.challenge === 'dns-01' ? 'DNS validation' : 'HTTP validation'}`);
+  const columns: Column<Certificate>[] = [
+    { key: 'name', label: 'Name and domains', sort: (c) => c.name },
+    { key: 'issuer', label: 'Issued by', sort: (c) => issuer(c) },
+    { key: 'status', label: 'Status', sort: (c) => meta(c).label },
+    { key: 'expires', label: 'Expires', sort: (c) => c.not_after },
+    { key: 'renews', label: 'Renews', sort: (c) => (c.source === 'custom' ? null : c.renew_after) },
+    { key: 'actions', label: '' }
+  ];
+  const shown = $derived(view.apply(certs, columns, (c) => [c.name, ...c.domains, issuer(c), meta(c).label].join(' ')));
 </script>
 
 <div class="spread">
@@ -142,13 +158,15 @@
   <div class="notice warn">A certificate expires within 7 days. If ngmym issued it, check its error below; if it was uploaded, upload its replacement.</div>
 {/if}
 
+<SearchBox {view} shown={shown.length} total={certs.length} placeholder="Search certificates" />
+
 <div class="card flush">
-  {#if certs.length}
+  {#if shown.length}
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Name and domains</th><th>Issued by</th><th>Status</th><th>Expires</th><th>Renews</th><th></th></tr></thead>
+        <TableHead {view} columns={columns} />
         <tbody>
-          {#each certs as c (c.id)}
+          {#each shown as c (c.id)}
             <tr>
               <td>
                 <div style="font-weight:600">{c.name}</div>
@@ -173,6 +191,8 @@
         </tbody>
       </table>
     </div>
+  {:else if certs.length}
+    <div class="empty">Nothing matches "{view.query.trim()}". <button class="link" onclick={() => (view.query = '')}>Clear the search</button></div>
   {:else}
     <div class="empty">{loading ? 'Loading...' : 'No certificates yet.'}</div>
   {/if}

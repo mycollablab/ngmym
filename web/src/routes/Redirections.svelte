@@ -4,6 +4,9 @@
   import { get, post, put, del, errorText, applyOK, type RedirectionHost, type DeadHost, type Certificate, type Applied } from '../lib/api';
   import { can, toast } from '../lib/state.svelte';
   import Modal from '../components/Modal.svelte';
+  import TableHead from '../components/TableHead.svelte';
+  import SearchBox from '../components/SearchBox.svelte';
+  import { TableView, type Column } from '../lib/table.svelte';
 
   let { kind }: { kind: 'redirect' | 'dead' } = $props();
   const path = $derived(kind === 'redirect' ? '/api/v1/redirection-hosts' : '/api/v1/dead-hosts');
@@ -102,6 +105,24 @@
 
   const usable = $derived(certs.filter((c) => c.status === 'valid' || c.status === 'renewing' || c.id === editing?.certificate_id));
   const target = (r: Row) => `${r.forward_scheme === 'auto' ? 'same scheme' : r.forward_scheme}://${r.forward_domain}${r.preserve_path ? '/...' : ''}`;
+
+  // ---- sorting and search ----
+  const view = new TableView();
+  const certName = (r: Row) => (r.certificate_id ? (certs.find((c) => c.id === r.certificate_id)?.name ?? 'certificate') : '');
+  const columns = $derived<Column<Row>[]>([
+    { key: 'domains', label: 'Domains', sort: (r) => r.domains[0] },
+    ...(kind === 'redirect'
+      ? [
+          { key: 'target', label: 'Redirects to', sort: (r: Row) => target(r) },
+          { key: 'code', label: 'Code', sort: (r: Row) => (r as RedirectionHost).http_code }
+        ]
+      : []),
+    { key: 'tls', label: 'TLS', sort: (r) => certName(r) },
+    { key: 'state', label: 'State', sort: (r) => (r.enabled ? 'Enabled' : 'Disabled') },
+    { key: 'actions', label: '' }
+  ]);
+  const shown = $derived(view.apply(rows, columns, (r) =>
+    [...r.domains, kind === 'redirect' ? target(r) + ' ' + (r as RedirectionHost).http_code : '', certName(r) || 'HTTP only', r.enabled ? 'Enabled' : 'Disabled'].join(' ')));
 </script>
 
 <div class="spread">
@@ -116,13 +137,15 @@
 
 {#if error}<div class="notice error" role="alert">{error}</div>{/if}
 
+<SearchBox {view} shown={shown.length} total={rows.length} placeholder="Search" />
+
 <div class="card flush">
-  {#if rows.length}
+  {#if shown.length}
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Domains</th>{#if kind === 'redirect'}<th>Redirects to</th><th>Code</th>{/if}<th>TLS</th><th>State</th><th></th></tr></thead>
+        <TableHead {view} columns={columns} />
         <tbody>
-          {#each rows as r (r.id)}
+          {#each shown as r (r.id)}
             <tr>
               <td>{#each r.domains as d}<div class="mono">{d}</div>{/each}</td>
               {#if kind === 'redirect'}
@@ -141,6 +164,8 @@
         </tbody>
       </table>
     </div>
+  {:else if rows.length}
+    <div class="empty">Nothing matches "{view.query.trim()}". <button class="link" onclick={() => (view.query = '')}>Clear the search</button></div>
   {:else}
     <div class="empty">{loading ? 'Loading...' : `No ${noun}s yet.`}</div>
   {/if}
