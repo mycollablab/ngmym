@@ -3,8 +3,10 @@ package install
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net"
@@ -302,18 +304,38 @@ func (in *installer) stepAdminSite() error {
 }
 
 // verifyHTTPS requests the admin interface the way a browser will: over TLS
-// on the chosen port, through nginx. The certificate must be the one just
-// created, and the name must match.
+// on the chosen port, through nginx. What nginx presents must be a
+// certificate ngmym gave it: the self-signed one made for the name, or one
+// an administrator assigned to the admin interface later (a re-run, such as
+// an upgrade, finds that one in place). Whether an assigned certificate is
+// trusted, current and right for the name is the administrator's business
+// and shows in their browser; it must not stop an upgrade.
 func (in *installer) verifyHTTPS() error {
-	pemBytes, err := os.ReadFile(filepath.Join(in.adminCertDir(), "fullchain.pem"))
-	if err != nil {
-		return err
+	ours := map[[32]byte]bool{}
+	files, _ := filepath.Glob(filepath.Join(in.opt.ConfDir, "certs", "*", "fullchain.pem"))
+	for _, f := range append(files, filepath.Join(in.adminCertDir(), "fullchain.pem")) {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		if block, _ := pem.Decode(raw); block != nil {
+			ours[sha256.Sum256(block.Bytes)] = true // the first block is the certificate itself
+		}
 	}
-	pool := x509.NewCertPool()
-	pool.AppendCertsFromPEM(pemBytes)
+	if len(ours) == 0 {
+		return errors.New("no certificate found for the admin interface")
+	}
+	presented := func(raw [][]byte, _ [][]*x509.Certificate) error {
+		if len(raw) == 0 || !ours[sha256.Sum256(raw[0])] {
+			return errors.New("nginx presents a certificate that ngmym did not give it; another site may be answering on this port")
+		}
+		return nil
+	}
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(in.opt.Port))
 	client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{
-		TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: in.opt.FQDN},
+		// The chain is not checked against a trust store; the certificate
+		// must be one of ours, byte for byte.
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true, VerifyPeerCertificate: presented, ServerName: in.opt.FQDN},
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return (&net.Dialer{Timeout: 3 * time.Second}).DialContext(ctx, network, addr)
 		},
