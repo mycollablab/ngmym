@@ -5,6 +5,11 @@ binaries are attached to each release.
 
 ## Unreleased
 
+- Running the installer again (which is how ngmym is upgraded) failed at its
+  last step when the admin interface had been given a certificate of its
+  own: the check only accepted the self-signed certificate, reported
+  "certificate signed by unknown authority" and rolled the upgrade back.
+  The check now accepts any certificate ngmym itself gave nginx.
 - ngmym can be upgraded from the browser. Settings has a "Software" section
   for administrators: it shows the installed version, asks GitHub what is
   on offer (numbered releases, or the newest build before release) and
