@@ -26,7 +26,8 @@ import (
 type Deps struct {
 	Log            *slog.Logger
 	Version        string
-	UI             fs.FS // built frontend (index.html at the root)
+	DataDir        string // where the upgrade helper leaves its status
+	UI             fs.FS  // built frontend (index.html at the root)
 	Store          *store.Store
 	Applier        *nginx.Applier // nil when nginx management is disabled
 	Cluster        *cluster.Node  // nil when clustering is not available
@@ -85,6 +86,7 @@ func New(d Deps) http.Handler {
 	s.registerMetrics()
 	s.registerGraphQL()
 	s.registerAdminSite()
+	s.registerUpdate()
 	s.registerCluster()
 
 	s.mux.Handle("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

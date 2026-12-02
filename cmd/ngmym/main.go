@@ -17,6 +17,7 @@ import (
 	"syscall"
 
 	"github.com/mycollablab/ngmym/internal/acme"
+	"github.com/mycollablab/ngmym/internal/analytics"
 	"github.com/mycollablab/ngmym/internal/app"
 	"github.com/mycollablab/ngmym/internal/auth"
 	"github.com/mycollablab/ngmym/internal/config"
@@ -24,6 +25,7 @@ import (
 	"github.com/mycollablab/ngmym/internal/npmimport"
 	"github.com/mycollablab/ngmym/internal/secrets"
 	"github.com/mycollablab/ngmym/internal/store"
+	"github.com/mycollablab/ngmym/internal/upgrade"
 	"github.com/mycollablab/ngmym/internal/validate"
 )
 
@@ -39,6 +41,7 @@ commands:
   uninstall    reverse install (as root)
   doctor       check the installation
   user add     create a user
+  upgrade      replace ngmym with the newest build from its GitHub releases (as root)
   admin-access say who may reach the admin interface: private networks, or anyone
   import npm   copy hosts, access lists and certificates from Nginx Proxy Manager
   backup       list configuration backups, or restore one (ngmym must be stopped)
@@ -74,6 +77,8 @@ func main() {
 		}
 	case "admin-access":
 		err = adminAccess(ctx, args)
+	case "upgrade":
+		err = runUpgrade(ctx, args)
 	case "import":
 		if len(args) == 0 || args[0] != "npm" {
 			err = usageError("usage: ngmym import npm --db /path/to/database.sqlite [--letsencrypt-dir DIR] [--custom-ssl-dir DIR] [--dry-run]")
@@ -580,4 +585,58 @@ func adminAccess(ctx context.Context, args []string) error {
 	}
 	fmt.Println("Restart ngmym for nginx to take the change: sudo systemctl restart ngmym")
 	return nil
+}
+
+// runUpgrade replaces the installed ngmym with the newest build of a
+// channel. From a shell it does the work itself. The two other forms are
+// what the web interface uses: --detached starts the work in a systemd unit
+// of its own and returns, --worker is that unit's command.
+func runUpgrade(ctx context.Context, args []string) error {
+	const use = "usage: ngmym upgrade [--channel stable|edge] [--check]\n\n" +
+		"  stable   the latest numbered release\n" +
+		"  edge     the newest build of main\n\n" +
+		"Without --channel, the channel of the installed build. --check only says what is on offer."
+	if len(args) == 2 && (args[0] == "--detached" || args[0] == "--worker") {
+		channel := args[1]
+		if !upgrade.ValidChannel(channel) {
+			return usageError(use)
+		}
+		if args[0] == "--detached" {
+			return upgrade.Detach(ctx, channel)
+		}
+		cfg, err := loadConfig("ngmym upgrade", nil, nil)
+		if err != nil {
+			return err
+		}
+		return upgrade.Run(ctx, upgrade.Options{Channel: channel, Current: version, Lite: !analytics.Available, DataDir: cfg.DataDir, Out: os.Stdout})
+	}
+	var channel string
+	var check bool
+	cfg, err := loadConfig("ngmym upgrade", args, func(fs *flag.FlagSet) {
+		fs.StringVar(&channel, "channel", upgrade.ChannelOf(version), "stable or edge")
+		fs.BoolVar(&check, "check", false, "say what is on offer and change nothing")
+	})
+	if err != nil {
+		return err
+	}
+	if !upgrade.ValidChannel(channel) {
+		return usageError(use)
+	}
+	if check {
+		rel, err := upgrade.Latest(ctx, channel)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("installed: %s\n%-9s  %s\n", version, channel+":", rel.Version)
+		if upgrade.Newer(version, rel) {
+			fmt.Println("An upgrade is available: sudo ngmym upgrade --channel " + channel)
+		} else {
+			fmt.Println("Nothing newer on this channel.")
+		}
+		return nil
+	}
+	if os.Geteuid() != 0 {
+		return errors.New("ngmym upgrade must run as root (try: sudo ngmym upgrade)")
+	}
+	return upgrade.Run(ctx, upgrade.Options{Channel: channel, Current: version, Lite: !analytics.Available, DataDir: cfg.DataDir, Out: os.Stdout})
 }

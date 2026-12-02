@@ -89,6 +89,9 @@ func undoEntries(ctx context.Context, m *Manifest, from int, nginxBin string, pu
 			if err := os.Remove(e.Path); err == nil {
 				say("removed %s", e.Path)
 			}
+			if e.Path == binaryPath {
+				os.Remove(binaryPath + ".previous") // kept by the last upgrade
+			}
 			nginxTouched = nginxTouched || strings.HasSuffix(e.Path, "00-ngmym.conf")
 		case "edit":
 			// Take out exactly the block we added. The backup is not

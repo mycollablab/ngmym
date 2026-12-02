@@ -30,7 +30,7 @@
     <a class="btn primary" href="ngmym.postman_collection.json" download>Download the Postman collection</a>
     <a class="btn" href="#reference">Endpoint reference</a>
   </div>
-  <p class="note left">88 requests with example bodies. Import the file in Postman, then set the collection variables <code>base_url</code> and <code>token</code>.</p>
+  <p class="note left">90 requests with example bodies. Import the file in Postman, then set the collection variables <code>base_url</code> and <code>token</code>.</p>
 </section>
 
 <section id="auth">
@@ -245,6 +245,8 @@
 <tr><td class="ep"><span class="m post">POST</span><code>/api/v1/users</code></td><td><b>Add a user</b> roles: config_read, config_write, analytics. scope limits the account to domains; leave it empty for everything.</td><td class="lv">administrator</td></tr>
 <tr><td class="ep"><span class="m put">PUT</span><code>/api/v1/users/{user_id}</code></td><td><b>Change a user</b> disabled true also ends the account&#x27;s sessions and tokens.</td><td class="lv">administrator</td></tr>
 <tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/users/{user_id}</code></td><td><b>Delete a user</b></td><td class="lv">administrator</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/system/update</code></td><td><b>Software: installed and on offer</b> The installed version, whether this server can be upgraded from the web, and how the last upgrade went. With <code>check=1</code> it also asks GitHub what is on offer.</td><td class="lv">administrator</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/system/update</code></td><td><b>Software: upgrade</b> Starts an upgrade to the newest build of a channel, <code>stable</code> or <code>edge</code>. Answers at once; ngmym restarts a few seconds later.</td><td class="lv">administrator</td></tr>
 <tr><td class="ep"><span class="m get">GET</span><code>/api/v1/audit</code></td><td><b>Activity log</b> Every change made through ngmym, newest first. Administrators only.</td><td class="lv">administrator</td></tr>
 </tbody></table></div></section>
 <section class="group" id="browser-sessions"><h3>Browser sessions</h3>

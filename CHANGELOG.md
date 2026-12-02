@@ -5,6 +5,17 @@ binaries are attached to each release.
 
 ## Unreleased
 
+- ngmym can be upgraded from the browser. Settings has a "Software" section
+  for administrators: it shows the installed version, asks GitHub what is
+  on offer (numbered releases, or the newest build before release) and
+  upgrades with one button. The build is downloaded from this project's
+  GitHub releases, checked against the release's checksums and tried
+  before anything is replaced; if it then fails to install, the build that
+  was running is put back. The same is available on the server as
+  `sudo ngmym upgrade`.
+  **A server installed with an earlier build needs one more upgrade from
+  the shell first**, because the installer has to add the permission that
+  lets the service start an upgrade.
 - The analytics page opens with "Traffic by proxy host": each host's share
   of the requests in view, with its request count, data sent and 95th
   percentile response time. Click a host to filter the whole page to it;
