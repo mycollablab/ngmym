@@ -15,7 +15,7 @@ you see nginx's own error message.
 It runs next to an nginx you already have. It does not replace nginx or sit in
 the request path: if ngmym stops, your sites keep serving.
 
-[![The analytics page: requests, error rate, response times, status codes and top paths](site/img/analytics.png)](https://mycollablab.github.io/ngmym/)
+[![The analytics page: traffic by proxy host, requests, error rate and response times](site/img/analytics.png)](https://mycollablab.github.io/ngmym/)
 
 More captures and an overview are on the [project site](https://mycollablab.github.io/ngmym/).
 All of them show sample data.

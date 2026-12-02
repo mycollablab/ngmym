@@ -44,7 +44,7 @@
   <figure class="shot lead">
     <picture>
       <source srcset="img/analytics-dark.png" media="(prefers-color-scheme: dark)">
-      <img src="img/analytics.png" width="2880" height="1800" alt="The analytics page: request counts, error rate, response time percentiles, status codes and top paths over the last six hours.">
+      <img src="img/analytics.png" width="2880" height="1800" alt="The analytics page: request counts, error rate, each proxy host's share of the traffic, and requests and response times over the last six hours.">
     </picture>
   </figure>
   <p class="note">All captures on this page show sample data.</p>
@@ -89,6 +89,7 @@
         <li>Route 53 built in; other DNS providers through small plugins</li>
         <li>Any certificate authority that speaks ACME</li>
         <li>Each failure shows the authority's own error text</li>
+        <li>A warning when a certificate does not cover a host's domain</li>
       </ul>
     </div>
     <figure class="shot"><a href="img/certificates.png"><img loading="lazy" src="img/certificates.png" width="2880" height="1800" alt="The certificates list: three from Let's Encrypt with their validation method, expiry and next renewal, and one uploaded."></a></figure>

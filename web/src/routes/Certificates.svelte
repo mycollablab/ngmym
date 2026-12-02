@@ -48,6 +48,11 @@
   }
 
   const domains = $derived(form.domains.split(/[\s,]+/).filter(Boolean));
+  // Wildcards asked for without the domain they hang under.
+  const bareMissing = $derived(domains.filter((d) => d.startsWith('*.')).map((d) => d.slice(2)).filter((b) => !domains.some((d) => d.toLowerCase() === b.toLowerCase())));
+  function addBare() {
+    form.domains = [...domains, ...bareMissing].join('\n');
+  }
   const hasWildcard = $derived(domains.some((d) => d.startsWith('*.')));
   $effect(() => {
     if (hasWildcard) form.challenge = 'dns-01';
@@ -205,6 +210,12 @@
         <textarea bind:value={form.domains} rows="2" required placeholder="app.example.com" style="min-height:54px"></textarea>
         <small>One per line. Wildcards (*.example.com) need DNS validation.</small>
       </label>
+      {#if bareMissing.length}
+        <div class="notice" role="status">
+          A wildcard does not cover the domain itself: <span class="mono">*.{bareMissing[0]}</span> is not valid for <span class="mono">{bareMissing[0]}</span>.
+          <button type="button" class="small" onclick={addBare}>Add {bareMissing.join(', ')}</button>
+        </div>
+      {/if}
       <div class="form-grid">
         <label class="field">Certificate authority
           <select bind:value={form.ca}>{#each cas as ca}<option value={ca.name}>{ca.label}</option>{/each}</select>
