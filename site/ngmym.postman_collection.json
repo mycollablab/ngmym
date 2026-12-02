@@ -3318,6 +3318,89 @@
      ]
     },
     {
+     "name": "Software: installed and on offer",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/system/update?check=1",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "system",
+        "update"
+       ],
+       "query": [
+        {
+         "key": "check",
+         "value": "1",
+         "description": "1, or now to ask GitHub again"
+        }
+       ]
+      },
+      "description": "The installed version, whether this server can be upgraded from the web, and how the last upgrade went. With check=1 it also asks GitHub what is on offer (remembered for an hour; check=now asks again). Administrators only."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Software: upgrade",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/system/update",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "system",
+        "update"
+       ]
+      },
+      "description": "Starts an upgrade to the newest build of a channel: stable (numbered releases) or edge (the newest build before release). Answers 202 at once; ngmym restarts a few seconds later. Follow it with the request above. Administrators only.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"channel\": \"stable\"\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
      "name": "Activity log",
      "request": {
       "method": "GET",

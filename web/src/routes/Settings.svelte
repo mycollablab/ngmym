@@ -151,6 +151,82 @@
     }
   }
 
+  // ---- upgrading ngmym itself (administrators) ----
+  interface Offer { version?: string; published?: number; url?: string; newer: boolean; error?: string }
+  interface UpgradeStatus { state: string; channel: string; from: string; to?: string; step?: string; error?: string; started: number; finished?: number }
+  interface Update { current: string; build: string; channel: string; supported: boolean; reason?: string; offers: Record<string, Offer>; checked: number; status?: UpgradeStatus }
+  let upd = $state<Update | null>(null);
+  let updChannel = $state('stable');
+  let updChecking = $state(false);
+  let updError = $state('');
+  let upgrading = $state(false);
+  let upgradeStep = $state('');
+  const offer = $derived(upd?.offers[updChannel]);
+  async function loadUpdate(check: '' | '1' | 'now', keepChannel = false) {
+    updChecking = check !== '';
+    try {
+      upd = await get<Update>('/api/v1/system/update' + (check ? `?check=${check}` : ''));
+      if (!keepChannel) updChannel = upd.channel;
+      updError = '';
+    } catch (err) {
+      updError = errorText(err);
+    } finally {
+      updChecking = false;
+    }
+  }
+  $effect(() => {
+    if (admin) loadUpdate('1');
+  });
+  async function upgrade() {
+    if (!upd || !offer?.version) return;
+    if (!confirm(`Upgrade ngmym from ${upd.current} to ${offer.version}?\n\nngmym restarts, which takes a few seconds. Your sites keep serving meanwhile; this interface is briefly unavailable.`)) return;
+    const before = upd.current;
+    const asked = Math.floor(Date.now() / 1000) - 5;
+    updError = '';
+    try {
+      await post('/api/v1/system/update', { channel: updChannel });
+    } catch (err) {
+      updError = errorText(err);
+      return;
+    }
+    upgrading = true;
+    upgradeStep = 'Starting';
+    // Follow the helper. Requests fail while ngmym restarts: keep asking.
+    const deadline = Date.now() + 15 * 60_000;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 2000));
+      let now: Update;
+      try {
+        now = await get<Update>('/api/v1/system/update');
+      } catch {
+        upgradeStep = 'ngmym is restarting';
+        continue;
+      }
+      const st = now.status;
+      if (!st || st.started < asked) continue; // the helper has not reported yet
+      upgradeStep = st.step ?? '';
+      if (st.state === 'failed') {
+        upgrading = false;
+        upd = { ...now, offers: upd.offers, checked: upd.checked };
+        updError = st.error ?? 'The upgrade failed.';
+        return;
+      }
+      if (st.state === 'done') {
+        upgrading = false;
+        if (now.current !== before) {
+          toast(`ngmym is now ${now.current}. Reloading the page.`);
+          setTimeout(() => location.reload(), 1500);
+        } else {
+          await loadUpdate('now', true);
+          toast(st.step ?? 'Nothing to upgrade.');
+        }
+        return;
+      }
+    }
+    upgrading = false;
+    updError = 'The upgrade did not report back in 15 minutes. On the server, see: journalctl -u ngmym-upgrade';
+  }
+
   // ---- audit log (administrators) ----
   interface AuditEntry { id: number; user: string; action: string; object_type: string; object_id: number; created_at: number }
   let audit = $state<AuditEntry[]>([]);
@@ -199,6 +275,50 @@
 </script>
 
 <h1>Settings</h1>
+
+{#if admin && upd}
+  <section class="card">
+    <header><h2>Software</h2><p class="muted">This server runs ngmym <span class="mono">{upd.current}</span>{upd.build === 'lite' ? ' (the build without analytics)' : ''}.</p></header>
+    {#if !upd.supported}
+      <div class="notice" role="status">Upgrades cannot be started from here: {upd.reason}.</div>
+    {/if}
+    <div class="stack">
+      <div class="row wrap" style="gap:12px;align-items:flex-end">
+        <label class="field" style="max-width:300px">Get builds from
+          <select bind:value={updChannel} disabled={upgrading}>
+            <option value="stable">Releases (recommended)</option>
+            <option value="edge">The newest build, before release</option>
+          </select>
+        </label>
+        <button onclick={() => loadUpdate('now', true)} disabled={updChecking || upgrading}>{updChecking ? 'Checking...' : 'Check now'}</button>
+      </div>
+      {#if upgrading}
+        <div class="notice" role="status">Upgrading: {upgradeStep || 'working'}... Leave this page open.</div>
+      {:else if offer?.error}
+        <div class="notice warn">Could not ask GitHub: {offer.error}</div>
+      {:else if offer?.version}
+        <p>
+          {#if offer.newer}
+            <span class="badge warn">Available</span>
+            <a href={offer.url} target="_blank" rel="noreferrer" class="mono">{offer.version}</a>,
+            published {date(offer.published)}.
+            {#if upd.channel !== updChannel}{updChannel === 'stable' ? 'This moves the server from pre-release builds to numbered releases; that release may be older than what runs now.' : 'This moves the server to pre-release builds.'}{/if}
+          {:else}
+            <span class="badge good">Up to date</span> <span class="mono">{offer.version}</span> is the newest on offer here.
+          {/if}
+        </p>
+        {#if offer.newer && upd.supported}
+          <div><button class="primary" onclick={upgrade}>Upgrade to {offer.version}</button></div>
+        {/if}
+      {/if}
+      {#if updError}<div class="notice error" role="alert" style="white-space:pre-wrap">{updError}</div>{/if}
+      <p class="hint">Builds come from <a href="https://github.com/mycollablab/ngmym/releases" target="_blank" rel="noreferrer">github.com/mycollablab/ngmym</a> and are checked
+        against the release's checksums before anything is replaced. If the new build fails to install, the current one is put back.
+        {#if upd.checked}Last asked {dateTime(upd.checked)}.{/if}
+        {#if cluster.status.enabled}Each node of a cluster is upgraded by itself, from its own Settings page.{/if}</p>
+    </div>
+  </section>
+{/if}
 {#if error}<div class="notice error" role="alert">{error}</div>{/if}
 
 <div class="grid2">

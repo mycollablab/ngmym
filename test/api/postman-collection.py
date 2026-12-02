@@ -152,6 +152,10 @@ folders = [
     req("Change a user", "PUT", "/api/v1/users/{{user_id}}", "disabled true also ends the account's sessions and tokens.",
         {"is_admin": False, "roles": ["config_read"], "scope": [], "disabled": True}),
     req("Delete a user", "DELETE", "/api/v1/users/{{user_id}}"),
+    req("Software: installed and on offer", "GET", "/api/v1/system/update", "The installed version, whether this server can be upgraded from the web, and how the last upgrade went. With check=1 it also asks GitHub what is on offer (remembered for an hour; check=now asks again). Administrators only.",
+        query=[Q("check", "1", "1, or now to ask GitHub again")], skip=True),
+    req("Software: upgrade", "POST", "/api/v1/system/update", "Starts an upgrade to the newest build of a channel: stable (numbered releases) or edge (the newest build before release). Answers 202 at once; ngmym restarts a few seconds later. Follow it with the request above. Administrators only.",
+        {"channel": "stable"}, skip=True),
     req("Activity log", "GET", "/api/v1/audit", "Every change made through ngmym, newest first. Administrators only."),
  ]},
  {"name": "Browser sessions", "description": "What the web interface uses instead of a token: a session cookie. Every request that changes something must then carry the header X-Requested-With (any value). Scripts should use a token.", "item": [

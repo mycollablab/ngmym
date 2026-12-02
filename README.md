@@ -79,9 +79,18 @@ with `SHA256SUMS`:
 
 Other versions: `NGMYM_VERSION=v0.1.0` before `sh` in the first line takes a
 particular release, and `NGMYM_VERSION=edge` takes the newest build of
-`main`, which is replaced on every commit. To upgrade, download the new
-binary and run `sudo ./ngmym install` again; your settings are kept. To
-remove: `sudo ngmym uninstall` (add `--purge` to delete the data too).
+`main`, which is replaced on every commit.
+
+**Upgrading.** In the web interface, an administrator opens Settings and
+uses the "Software" section: it shows what is installed and what is on
+offer, and upgrades with one button. On the server, `sudo ngmym upgrade`
+does the same (`--check` only looks, `--channel edge` takes the newest
+build before release). Either way your settings are kept and your sites keep
+serving; ngmym itself restarts, which takes a few seconds. A server
+installed before this existed is upgraded once more the old way: download
+the new binary and run `sudo ./ngmym install` again.
+
+To remove: `sudo ngmym uninstall` (add `--purge` to delete the data too).
 
 The rest of this page explains what the installer does and how to use what it
 sets up. To build from source, see [Building](#building).
@@ -505,6 +514,17 @@ and `POST /api/v1/proxy-hosts/{id}/purge-cache`.
 
 ## Security notes
 
+- Upgrades from the web interface are started by administrators only. The
+  service cannot replace its own binary; it may start a helper as root
+  through one sudo rule whose arguments are fixed. The helper accepts no
+  address or file: it downloads from this project's GitHub releases over
+  HTTPS, compares the file with the release's `SHA256SUMS`, checks that it
+  runs and reports the expected version, and only then installs it. The
+  previous build is kept as `/usr/local/bin/ngmym.previous` and put back if
+  the installation fails. This trusts GitHub and this repository as much
+  as installing by hand does; the checksums come from the same release, so
+  they catch a damaged download, not a compromised repository. The server
+  contacts GitHub only when an administrator opens Settings or asks.
 - The admin interface answers private networks only, unless you decide
   otherwise: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 and fc00::/7, plus
   the server itself. nginx refuses every other address with 403 before

@@ -32,6 +32,7 @@ import (
 	"github.com/mycollablab/ngmym/internal/nginx/conftok"
 	"github.com/mycollablab/ngmym/internal/selfsigned"
 	"github.com/mycollablab/ngmym/internal/store"
+	"github.com/mycollablab/ngmym/internal/upgrade"
 	"github.com/mycollablab/ngmym/internal/validate"
 )
 
@@ -330,7 +331,8 @@ func (in *installer) printPlan(useSystemd bool) {
 		in.say("  - raise net.core.rmem_max and net.unix.max_dgram_qlen in %s where the host allows it", sysctlPath)
 	}
 	if o.RunAs == serviceUser {
-		in.say("  - allow user %q to test, reload, start and stop nginx through sudo (%s), and to read its logs", serviceUser, sudoersPath)
+		in.say("  - allow user %q to test, reload, start and stop nginx through sudo (%s), to read its logs,", serviceUser, sudoersPath)
+		in.say("    and to start an upgrade of ngmym from its GitHub releases when an administrator asks for one")
 	}
 	if useSystemd {
 		in.say("  - install and start %s", unitPath)
@@ -870,7 +872,8 @@ func (in *installer) stepSudoers() error {
 	if _, err := exec.LookPath("sudo"); err != nil {
 		return errors.New("sudo is not installed; install it or use --run-as root")
 	}
-	body := "# Managed by ngmym install. Lets the ngmym service test, reload, start and stop nginx.\n" +
+	body := "# Managed by ngmym install. Lets the ngmym service test, reload, start and stop nginx,\n" +
+		"# and start an upgrade of itself from its GitHub releases.\n" +
 		"# Note: ngmym also writes configuration that nginx's root process loads, so the\n" +
 		"# ngmym account should be protected like an administrator account.\n" +
 		serviceUser + " ALL=(root) NOPASSWD: " + strings.Join(in.sudoCommands(), ", ") + "\n"
@@ -1135,6 +1138,11 @@ func (in *installer) sudoCommands() []string {
 		} else {
 			out = append(out, strings.Join(argv, " "))
 		}
+	}
+	// Starting an upgrade from the web interface. The arguments are fixed:
+	// the helper downloads from the project's releases only.
+	if in.f.Systemd {
+		out = append(out, upgrade.SudoCommands()...)
 	}
 	sort.Strings(out)
 	return out

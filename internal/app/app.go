@@ -195,6 +195,7 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 		Handler: api.New(api.Deps{
 			Log:            log,
 			Version:        version,
+			DataDir:        cfg.DataDir,
 			UI:             web.FS(),
 			Store:          st,
 			Applier:        applier,
