@@ -49,3 +49,22 @@ export function relative(unixSeconds: number | null | undefined): string {
   const label = `${value} ${unit}${value === 1 ? '' : 's'}`;
   return diff >= 0 ? `in ${label}` : `${label} ago`;
 }
+
+// Whether a certificate with these names is valid for a domain. A wildcard
+// stands for exactly one label: *.example.com covers www.example.com, but
+// neither example.com itself nor a.b.example.com.
+export function covers(certDomains: string[], domain: string): boolean {
+  const d = domain.toLowerCase();
+  return certDomains.some((c) => {
+    c = c.toLowerCase();
+    if (c === d) return true;
+    if (!c.startsWith('*.')) return false;
+    const rest = d.split('.').slice(1).join('.');
+    return rest !== '' && rest === c.slice(2) && !d.startsWith('*.');
+  });
+}
+
+// The domains of a list that a certificate with these names does not cover.
+export function uncovered(certDomains: string[], domains: string[]): string[] {
+  return domains.filter((d) => !covers(certDomains, d));
+}

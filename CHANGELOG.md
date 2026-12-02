@@ -5,6 +5,16 @@ binaries are attached to each release.
 
 ## Unreleased
 
+Nothing yet.
+
+## v0.1.1
+
+- Certificates and their domains are checked against each other where it
+  is easy to get wrong. Asking for a wildcard such as `*.example.com`
+  without `example.com` shows a hint and a button to add it, because a
+  wildcard does not cover the domain itself. A proxy host whose certificate
+  does not name one of its domains says so in its form, and its
+  certificate is marked in the list.
 - The Settings page is laid out in two columns on a wide window, so its
   sections sit side by side with no empty space between them; Users and
   Activity use the full width. The activity log shows ten rows and scrolls

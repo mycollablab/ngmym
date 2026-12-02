@@ -2,7 +2,7 @@
   import { get, post, put, del, errorText, cleanOptions, type NginxOptions, type NginxStatus, type ProxyHost, type Certificate, type ApplyResult, type Header, type Location, type AccessList } from '../lib/api';
   import { auth, can, features, cluster, toast } from '../lib/state.svelte';
   import Modal from '../components/Modal.svelte';
-  import { relative } from '../lib/format';
+  import { relative, uncovered } from '../lib/format';
   import OptionsForm from '../components/OptionsForm.svelte';
   import TableHead from '../components/TableHead.svelte';
   import SearchBox from '../components/SearchBox.svelte';
@@ -178,6 +178,10 @@
   const target = (h: ProxyHost) =>
     h.mode === 'static' ? `its own files (${h.files.length})` : h.upstreams.length === 1 ? `${h.forward_scheme}://${h.upstreams[0].host}:${h.upstreams[0].port}` : `${h.upstreams.length} upstreams (${h.forward_scheme})`;
   const certFor = (h: ProxyHost) => certs.find((c) => c.id === h.certificate_id);
+  // Domains of the host being edited that its chosen certificate does not name.
+  const editingCert = $derived(certs.find((c) => c.id === editing?.certificate_id));
+  const notCovered = $derived(editingCert ? uncovered(editingCert.domains, domainsText.split(/[\s,]+/).filter(Boolean)) : []);
+  const mismatch = (h: ProxyHost) => { const c = certFor(h); return c ? uncovered(c.domains, h.domains) : []; };
   const usable = $derived(certs.filter((c) => c.status === 'valid' || c.status === 'renewing' || c.id === editing?.certificate_id));
 
   // An error can land below the visible part of the dialog: bring it into view.
@@ -279,7 +283,11 @@
               <td class="mono">{target(h)}</td>
               <td>
                 {#if certFor(h)}
-                  <span class="badge {certFor(h)?.status === 'valid' ? 'good' : 'warn'}">{certFor(h)?.name}</span>
+                  {#if mismatch(h).length}
+                    <span class="badge warn" title="This certificate is not valid for {mismatch(h).join(', ')}: browsers will warn there.">{certFor(h)?.name}</span>
+                  {:else}
+                    <span class="badge {certFor(h)?.status === 'valid' ? 'good' : 'warn'}">{certFor(h)?.name}</span>
+                  {/if}
                 {:else}<span class="muted">HTTP only</span>{/if}
               </td>
               <td>{#if h.access_list_id}{accessLists.find((a) => a.id === h.access_list_id)?.name ?? 'restricted'}{:else}<span class="muted">Open</span>{/if}</td>
@@ -355,6 +363,13 @@
             {#each usable as c}<option value={c.id}>{c.name} ({c.domains.join(', ')})</option>{/each}
           </select>
           <small>Request certificates on the <a href="#/certificates">Certificates</a> page.</small>
+          {#if notCovered.length}
+            <div class="notice warn" role="status" style="font-weight:400">
+              This certificate is not valid for <span class="mono">{notCovered.join(', ')}</span>: browsers will warn there.
+              {#if notCovered.some((d) => editingCert?.domains.some((c) => c.toLowerCase() === '*.' + d.toLowerCase()))}A wildcard does not cover the domain itself.{/if}
+              Choose a certificate that names {notCovered.length === 1 ? 'it' : 'them'}, or request one.
+            </div>
+          {/if}
         </label>
         <div class="stack" style="gap:6px;padding-top:18px">
           <label class="check"><input type="checkbox" bind:checked={editing.ssl_forced} disabled={!editing.certificate_id} /> Redirect HTTP to HTTPS</label>
