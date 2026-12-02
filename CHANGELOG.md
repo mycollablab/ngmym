@@ -5,6 +5,10 @@ binaries are attached to each release.
 
 ## Unreleased
 
+- The Settings page is laid out in two columns on a wide window, so its
+  sections sit side by side with no empty space between them; Users and
+  Activity use the full width. The activity log shows ten rows and scrolls
+  for the rest, with its column titles staying in place.
 - Running the installer again (which is how ngmym is upgraded) failed at its
   last step when the admin interface had been given a certificate of its
   own: the check only accepted the self-signed certificate, reported

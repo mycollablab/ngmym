@@ -276,6 +276,12 @@
 
 <h1>Settings</h1>
 
+{#if error}<div class="notice error" role="alert">{error}</div>{/if}
+
+<!-- Two columns of panes where the window allows; users and the activity log span both. -->
+<div class="panes">
+  <!-- Each column stacks its panes on its own, so a tall pane leaves no gap beside it. -->
+  <div class="col">
 {#if admin && upd}
   <section class="card">
     <header><h2>Software</h2><p class="muted">This server runs ngmym <span class="mono">{upd.current}</span>{upd.build === 'lite' ? ' (the build without analytics)' : ''}.</p></header>
@@ -319,9 +325,7 @@
     </div>
   </section>
 {/if}
-{#if error}<div class="notice error" role="alert">{error}</div>{/if}
 
-<div class="grid2">
   <section class="card">
     <header><h2>Analytics retention</h2></header>
     {#if !features.analytics}
@@ -352,8 +356,8 @@
       <div><button>Change password</button></div>
     </form>
   </section>
-</div>
-
+  </div>
+  <div class="col">
 {#if site?.published}
   <section class="card">
     <header><h2>Admin interface</h2><p class="muted">Where this interface is served, over HTTPS only. It also answers by IP address.</p></header>
@@ -437,9 +441,10 @@
     <button>Create token</button>
   </form>
 </section>
+  </div>
 
 {#if admin}
-  <section class="card flush">
+  <section class="card flush wide">
     <header class="spread"><h2>Users</h2><button onclick={() => { userForm = blankUser(); userError = ''; addingUser = true; }}>Add user</button></header>
     <div class="table-wrap">
       <table>
@@ -462,16 +467,16 @@
 {/if}
 
 {#if admin}
-  <section class="card flush">
+  <section class="card flush wide">
     <header class="spread"><div><h2>Activity</h2><p class="muted">Every change made through ngmym, newest first.</p></div>
       <button class="small" onclick={() => loadAudit()}>Refresh</button></header>
     {#if audit.length}
-      <div class="table-wrap">
+      <div class="table-wrap activity">
         <table>
           <thead><tr><th>When</th><th>Who</th><th>Action</th><th>What</th></tr></thead>
           <tbody>
             {#each audit as e (e.id)}
-              <tr><td class="nowrap">{dateTime(e.created_at)}</td><td>{e.user || 'ngmym'}</td><td>{e.action}</td><td>{what(e)}</td></tr>
+              <tr><td class="nowrap">{dateTime(e.created_at)}</td><td class="nowrap">{e.user || 'ngmym'}</td><td class="nowrap">{e.action}</td><td class="what" title={what(e)}>{what(e)}</td></tr>
             {/each}
           </tbody>
         </table>
@@ -482,6 +487,7 @@
     {/if}
   </section>
 {/if}
+</div>
 
 {#if newToken}
   <Modal title="Your new token" onclose={() => (newToken = '')}>
@@ -543,6 +549,17 @@
 {/if}
 
 <style>
+  .panes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+  .panes > :global(.wide) { grid-column: 1 / -1; }
+  .col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .col:empty { display: none; }
+  @media (max-width: 1100px) { .panes { grid-template-columns: minmax(0, 1fr); } }
+  /* Ten rows of activity, the rest by scrolling; the column titles stay put. */
+  .activity { --row: 38px; max-height: calc(var(--row) * 11); overflow-y: auto; }
+  .activity :global(thead th) { position: sticky; top: 0; background: var(--surface); z-index: 1; height: var(--row); box-shadow: 0 1px 0 var(--border); }
+  .activity :global(tbody tr) { height: var(--row); }
+  .activity :global(td) { padding-top: 0; padding-bottom: 0; }
+  .what { max-width: 0; width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .newtoken { padding: 12px 16px; border-top: 1px solid var(--border); }
   .access { border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin: 0; display: flex; flex-direction: column; gap: 6px; }
   .access legend { font-size: 12.5px; font-weight: 600; color: var(--text-2); padding: 0 6px; }
