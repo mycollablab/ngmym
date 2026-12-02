@@ -13,8 +13,9 @@ binaries are attached to each release.
 - Proxy hosts show a live state, refreshed every ten seconds, from the last
   20 requests each host received in the past hour. A request answered 502
   or 504 means nginx could not reach the backend or got no answer. Green
-  "Up" is the normal case, amber "Failing" means more than half of those
-  requests ended that way, red "Down" more than 95%. Hover for the numbers.
+  is the normal case, amber means more than half of those requests ended
+  that way, red more than 95%. The state is a coloured dot before the
+  domain; hover for what it means and the numbers.
   The column sorts (worst first) and is searchable. It needs analytics; in
   a cluster it combines what every node saw.
 - Lists can be sorted and searched: proxy hosts, redirection hosts, 404

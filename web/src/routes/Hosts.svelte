@@ -234,7 +234,7 @@
   const stateText = (h: ProxyHost) => (h.enabled ? 'Enabled' : 'Disabled') + (refused[h.id] ? ' Not live' : '');
   const columns = $derived<Column<ProxyHost>[]>([
     // Sorted ascending, the hosts in the worst shape come first.
-    ...(can.analytics ? [{ key: 'live', label: 'Live', sort: (h: ProxyHost) => { const s = live(h).share; return s === null ? null : 1 - s; } }] : []),
+    ...(can.analytics ? [{ key: 'live', label: 'Live', class: 'live', sort: (h: ProxyHost) => { const s = live(h).share; return s === null ? null : 1 - s; } }] : []),
     { key: 'domains', label: 'Domains', sort: (h) => h.domains[0] },
     { key: 'target', label: 'Forwards to', sort: (h) => target(h) },
     { key: 'tls', label: 'TLS', sort: (h) => certFor(h)?.name },
@@ -271,7 +271,7 @@
           {#each shown as h (h.id)}
             <tr>
               {#if can.analytics}
-                <td><span class="badge {live(h).tone}" title={live(h).title}>{live(h).label}</span></td>
+                <td class="live"><span class="dot {live(h).tone}" role="img" aria-label={live(h).label} title="{live(h).label}. {live(h).title}"></span></td>
               {/if}
               <td>
                 {#each h.domains as d}<div class="mono">{d}</div>{/each}
@@ -466,6 +466,13 @@
 {/if}
 
 <style>
+  /* The live state is a dot alone; its meaning is in the tooltip and the
+     accessible name, and the column still sorts and can be searched. */
+  :global(th.live), td.live { width: 1%; padding-right: 0; white-space: nowrap; }
+  .dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; background: var(--status-neutral); vertical-align: middle; }
+  .dot.good { background: var(--status-good); }
+  .dot.warn { background: var(--status-warning); }
+  .dot.bad { background: var(--status-critical); }
   .checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px 16px; }
   fieldset { border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin: 0; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
   legend { font-size: 12.5px; font-weight: 600; color: var(--text-2); padding: 0 6px; }
