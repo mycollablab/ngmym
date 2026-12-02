@@ -60,7 +60,20 @@ const (
 	Edge   = "edge"
 )
 
-func ValidChannel(c string) bool { return c == Stable || c == Edge }
+func ValidChannel(c string) bool { _, ok := channelArg(c); return ok }
+
+// channelArg returns the channel as one of the package's own constants.
+// What reaches a command line is then never text a caller supplied, only
+// one of two fixed words.
+func channelArg(c string) (string, bool) {
+	switch c {
+	case Stable:
+		return Stable, true
+	case Edge:
+		return Edge, true
+	}
+	return "", false
+}
 
 // ChannelOf says which channel a running version came from.
 func ChannelOf(version string) string {
@@ -407,8 +420,9 @@ func restore(ctx context.Context, previous string) error {
 // the ngmym service does not take the upgrade down with it. It returns as
 // soon as the unit is started.
 func Detach(ctx context.Context, channel string) error {
-	if !ValidChannel(channel) {
-		return fmt.Errorf("unknown channel %q", channel)
+	channel, ok := channelArg(channel)
+	if !ok {
+		return errors.New("unknown channel")
 	}
 	if os.Geteuid() != 0 {
 		return errors.New("must run as root")
@@ -457,8 +471,9 @@ func Supported(ctx context.Context) (bool, string) {
 // Start asks for an upgrade from inside the service: directly as root, or
 // through the sudo rule.
 func Start(ctx context.Context, channel string) error {
-	if !ValidChannel(channel) {
-		return fmt.Errorf("unknown channel %q", channel)
+	channel, ok := channelArg(channel)
+	if !ok {
+		return errors.New("unknown channel")
 	}
 	name, args := BinaryPath, []string{"upgrade", "--detached", channel}
 	if os.Geteuid() != 0 {
