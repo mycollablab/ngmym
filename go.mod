@@ -7,7 +7,7 @@ require (
 	github.com/duckdb/duckdb-go/v2 v2.20001.0
 	github.com/go-acme/lego/v4 v4.35.2
 	github.com/graph-gophers/graphql-go v1.11.2
-	github.com/miekg/dns v1.1.72
+	github.com/miekg/dns v1.1.74
 	github.com/valyala/fastjson v1.6.10
 	golang.org/x/crypto v0.59.0
 	golang.org/x/net v0.63.0
@@ -15,7 +15,7 @@ require (
 	golang.org/x/sys v0.50.0
 	golang.org/x/term v0.48.0
 	gopkg.in/yaml.v3 v3.0.1
-	modernc.org/sqlite v1.63.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (
