@@ -82,7 +82,9 @@ sudo apt update && sudo apt install ngmym     # or ngmym-lite
 sudo ngmym install
 ```
 
-The package puts the binary at `/usr/bin/ngmym` and nothing else; `sudo
+apt installs nginx with it if it is not there yet (1.22 or newer, from the
+distribution or nginx.org's repository). The package puts the binary at
+`/usr/bin/ngmym` and nothing else; `sudo
 ngmym install` sets the server up as above. `ngmym` (the full build) needs
 glibc 2.38 or newer: Ubuntu 24.04, Debian 13 or later. `ngmym-lite` has no
 library dependencies and installs anywhere. The two replace each other.

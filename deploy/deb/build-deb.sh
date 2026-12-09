@@ -35,12 +35,13 @@ case "$build" in
   *) echo "build-deb.sh: BUILD must be full or lite" >&2; exit 2 ;;
 esac
 
-# The full build links glibc dynamically: depend on the newest symbol
-# version it uses. The lite build is static and needs nothing.
-depends=""
+# Both need nginx (1.22 is the oldest the installer accepts). The full
+# build also links glibc dynamically: depend on the newest symbol version
+# it uses. The lite build is static and needs no library.
+depends="nginx (>= 1.22)"
 if objdump -p "$binary" | grep -q 'NEEDED.*libc\.so'; then
   glibc="$(objdump -T "$binary" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -1)"
-  depends="Depends: libc6 (>= $glibc)"
+  depends="libc6 (>= $glibc), $depends"
 fi
 
 root="$(mktemp -d)"
@@ -60,8 +61,8 @@ size="$(du -sk --exclude=DEBIAN "$root" | cut -f1)"
   echo "Architecture: $arch"
   echo "Maintainer: mycollablab <41121792+mycollablab@users.noreply.github.com>"
   echo "Installed-Size: $size"
-  [ -n "$depends" ] && echo "$depends"
-  echo "Recommends: nginx (>= 1.22), sudo"
+  echo "Depends: $depends"
+  echo "Recommends: sudo"
   echo "Suggests: libnginx-mod-stream"
   echo "Conflicts: $other"
   echo "Replaces: $other"
