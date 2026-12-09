@@ -1,10 +1,16 @@
-# Publishes the project site (the site/ directory) to GitHub Pages whenever
-# it changes on main.
+# Publishes the project site (the site/ directory) to GitHub Pages, together
+# with the apt repository built from the .deb files of the newest releases:
+#
+#   https://mycollablab.github.io/ngmym/apt  stable main
+#
+# Runs when the site changes on main, and after each numbered release (the
+# release workflow starts it). The repository is signed with the key in the
+# APT_SIGNING_KEY secret, whose public half is site/apt/ngmym.asc.
 name: pages
 on:
   push:
     branches: [main]
-    paths: ["site/**", ".github/workflows/pages.yml"]
+    paths: ["site/**", "deploy/deb/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
@@ -17,8 +23,9 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
+      contents: read
       pages: write
       id-token: write
     environment:
@@ -26,6 +33,35 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
+      - name: Build the apt repository from the releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+          KEEP: 3 # releases kept in the repository, so apt can go back a version
+        run: |
+          if [ -z "$APT_SIGNING_KEY" ]; then
+            echo "::warning::APT_SIGNING_KEY is not set: publishing the site without the apt repository"
+            exit 0
+          fi
+          debs="$RUNNER_TEMP/debs"
+          mkdir -p "$debs"
+          for tag in $(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 20 \
+                         --json tagName --jq ".[:$KEEP][].tagName"); do
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*.deb' --dir "$debs" \
+              || echo "$tag has no packages"
+          done
+          if ! ls "$debs"/*.deb >/dev/null 2>&1; then
+            echo "::warning::no release has .deb packages yet: publishing the site without the apt repository"
+            exit 0
+          fi
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          install -d -m 700 "$GNUPGHOME"
+          printf '%s\n' "$APT_SIGNING_KEY" | gpg --batch --quiet --import
+          key="$(gpg --batch --with-colons --import-options show-only --import site/apt/ngmym.asc | awk -F: '/^fpr/ {print $10; exit}')"
+          gpg --batch --list-secret-keys "$key" >/dev/null 2>&1 \
+            || { echo "::error::the key in APT_SIGNING_KEY is not the one in site/apt/ngmym.asc"; exit 1; }
+          command -v apt-ftparchive >/dev/null || { sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends apt-utils; }
+          deploy/deb/apt-repo.sh "$debs" site/apt "$key"
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:

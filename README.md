@@ -68,6 +68,35 @@ two builds, and `get.sh` picks for you:
 Without AVX (`grep -c avx /proc/cpuinfo` prints 0, as on many low-power
 chips) the full build cannot start, so `ngmym-lite` is the one to use.
 
+### With apt (Debian and Ubuntu)
+
+ngmym is also published as an apt repository on GitHub Pages, built from the
+same release files. apt then installs upgrades along with the rest of the
+system:
+
+```sh
+sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://mycollablab.github.io/ngmym/apt/ngmym.asc | sudo tee /etc/apt/keyrings/ngmym.asc >/dev/null
+echo "deb [signed-by=/etc/apt/keyrings/ngmym.asc] https://mycollablab.github.io/ngmym/apt stable main" | sudo tee /etc/apt/sources.list.d/ngmym.list
+sudo apt update && sudo apt install ngmym     # or ngmym-lite
+sudo ngmym install
+```
+
+The package puts the binary at `/usr/bin/ngmym` and nothing else; `sudo
+ngmym install` sets the server up as above. `ngmym` (the full build) needs
+glibc 2.38 or newer: Ubuntu 24.04, Debian 13 or later. `ngmym-lite` has no
+library dependencies and installs anywhere. The two replace each other.
+
+With the package, apt does the upgrades: `sudo apt upgrade` installs the new
+binary and restarts the service. The upgrade button in Settings and `ngmym
+upgrade` say so instead of replacing the file apt owns. `sudo apt remove
+ngmym` runs `ngmym uninstall` first (the data stays); `sudo apt purge ngmym`
+also deletes the data. A server set up with `get.sh` switches to the package
+by installing it and running `sudo ngmym install` once, which removes the old
+copy in `/usr/local/bin`.
+
+### By hand
+
 To download by hand instead, take the file for your machine from the
 [releases page](https://github.com/mycollablab/ngmym/releases) and compare it
 with `SHA256SUMS`:
@@ -88,7 +117,8 @@ does the same (`--check` only looks, `--channel edge` takes the newest
 build before release). Either way your settings are kept and your sites keep
 serving; ngmym itself restarts, which takes a few seconds. A server
 installed before this existed is upgraded once more the old way: download
-the new binary and run `sudo ./ngmym install` again.
+the new binary and run `sudo ./ngmym install` again. A server installed
+with apt is upgraded by apt instead (see above).
 
 To remove: `sudo ngmym uninstall` (add `--purge` to delete the data too).
 

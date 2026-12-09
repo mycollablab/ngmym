@@ -150,6 +150,10 @@ type installer struct {
 	adminSiteExists    bool   // a re-run: nginx already serves the admin port for us
 	setupToken         string
 	gid                int
+	// The binary the service runs: /usr/local/bin/ngmym, where the
+	// installer copies itself, or the apt package's /usr/bin/ngmym.
+	bin      string
+	packaged bool
 }
 
 func (in *installer) say(format string, a ...any) { fmt.Fprintf(in.opt.Out, format+"\n", a...) }
@@ -157,7 +161,10 @@ func (in *installer) say(format string, a ...any) { fmt.Fprintf(in.opt.Out, form
 // Run performs the installation. It is idempotent: a second run finds
 // everything in place and changes nothing.
 func Run(ctx context.Context, opt Options) error {
-	in := &installer{ctx: ctx, opt: opt}
+	in := &installer{ctx: ctx, opt: opt, bin: binaryPath}
+	if upgrade.Packaged() {
+		in.bin, in.packaged = upgrade.PackagedPath, true
+	}
 	if opt.Mode != "include" {
 		return errors.New("only --mode include is implemented so far")
 	}
@@ -284,7 +291,14 @@ func (in *installer) printDetected() {
 func (in *installer) printPlan(useSystemd bool) {
 	f, o := in.f, in.opt
 	in.say("\nPlan:")
-	in.say("  - copy this binary to %s", binaryPath)
+	if in.packaged {
+		in.say("  - run the binary installed by the apt package (%s); apt upgrades it", in.bin)
+		if fileExists(binaryPath) {
+			in.say("  - remove %s if an earlier installation without the package put it there", binaryPath)
+		}
+	} else {
+		in.say("  - copy this binary to %s", binaryPath)
+	}
 	if o.RunAs == serviceUser {
 		in.say("  - create system user %q and add it to group %q", serviceUser, f.WorkerGroup)
 	}
@@ -332,7 +346,9 @@ func (in *installer) printPlan(useSystemd bool) {
 	}
 	if o.RunAs == serviceUser {
 		in.say("  - allow user %q to test, reload, start and stop nginx through sudo (%s), to read its logs,", serviceUser, sudoersPath)
-		in.say("    and to start an upgrade of ngmym from its GitHub releases when an administrator asks for one")
+		if !in.packaged {
+			in.say("    and to start an upgrade of ngmym from its GitHub releases when an administrator asks for one")
+		}
 	}
 	if useSystemd {
 		in.say("  - install and start %s", unitPath)
@@ -398,6 +414,9 @@ func (in *installer) mkdir(path string, mode os.FileMode) error {
 }
 
 func (in *installer) stepBinary() error {
+	if in.packaged {
+		return in.dropUnpackagedBinary()
+	}
 	self, err := os.Executable()
 	if err != nil {
 		return err
@@ -430,6 +449,38 @@ func (in *installer) stepBinary() error {
 		return nil
 	}
 	return in.m.add(Entry{Kind: "file", Path: binaryPath})
+}
+
+// dropUnpackagedBinary removes the copy an installation without the package
+// left in /usr/local/bin: it is on PATH before /usr/bin and would shadow the
+// packaged binary. Only a copy the installer itself put there goes.
+func (in *installer) dropUnpackagedBinary() error {
+	kept := in.m.Entries[:0]
+	found, before := false, 0
+	for i, e := range in.m.Entries {
+		if e.Kind == "file" && e.Path == binaryPath {
+			found = true
+			if i < in.start {
+				before++
+			}
+			continue
+		}
+		kept = append(kept, e)
+	}
+	if !found {
+		if fileExists(binaryPath) {
+			in.say("  note: %s was not installed by ngmym and is left alone; it shadows %s on PATH", binaryPath, in.bin)
+		}
+		return nil
+	}
+	in.m.Entries = kept
+	in.start -= before // the rollback of this run must not reach older entries
+	for _, p := range []string{binaryPath, binaryPath + ".previous"} {
+		if err := os.Remove(p); err == nil {
+			in.say("  removed %s: the apt package's %s takes over", p, in.bin)
+		}
+	}
+	return in.m.save()
 }
 
 func (in *installer) stepUserAndDirs() error {
@@ -872,8 +923,12 @@ func (in *installer) stepSudoers() error {
 	if _, err := exec.LookPath("sudo"); err != nil {
 		return errors.New("sudo is not installed; install it or use --run-as root")
 	}
+	what := "# and start an upgrade of itself from its GitHub releases.\n"
+	if in.packaged {
+		what = "# (apt upgrades ngmym itself, so there is no upgrade rule).\n"
+	}
 	body := "# Managed by ngmym install. Lets the ngmym service test, reload, start and stop nginx,\n" +
-		"# and start an upgrade of itself from its GitHub releases.\n" +
+		what +
 		"# Note: ngmym also writes configuration that nginx's root process loads, so the\n" +
 		"# ngmym account should be protected like an administrator account.\n" +
 		serviceUser + " ALL=(root) NOPASSWD: " + strings.Join(in.sudoCommands(), ", ") + "\n"
@@ -981,7 +1036,7 @@ func (in *installer) stepService(useSystemd bool) error {
 		group = "root"
 	}
 	err := t.Execute(&b, map[string]any{
-		"User": o.RunAs, "Group": group, "Binary": binaryPath, "Config": configPath,
+		"User": o.RunAs, "Group": group, "Binary": in.bin, "Config": configPath,
 		"Sandbox": o.RunAs == "root" && in.f.Container == "",
 		"ConfDir": o.ConfDir, "DataDir": o.DataDir, "LogDir": d.Nginx.LogDir, "CacheDir": d.Nginx.CacheDir,
 		"Light": lightSandboxWorks(in.ctx),
@@ -1043,7 +1098,7 @@ func (in *installer) stepVerify(useSystemd bool) error {
 	}
 	in.say("  nginx serves ngmym generation %d", live.ID)
 	if !useSystemd {
-		in.say("\n  systemd is not in use here, so the service was not installed. Run ngmym with:\n    %s serve --config %s", binaryPath, configPath)
+		in.say("\n  systemd is not in use here, so the service was not installed. Run ngmym with:\n    %s serve --config %s", in.bin, configPath)
 		return nil
 	}
 	before, err := waitHealthy(in.ctx, o.Listen, 15*time.Second)
@@ -1141,7 +1196,7 @@ func (in *installer) sudoCommands() []string {
 	}
 	// Starting an upgrade from the web interface. The arguments are fixed:
 	// the helper downloads from the project's releases only.
-	if in.f.Systemd {
+	if in.f.Systemd && !in.packaged {
 		out = append(out, upgrade.SudoCommands()...)
 	}
 	sort.Strings(out)
@@ -1205,7 +1260,7 @@ func (in *installer) report(useSystemd bool) {
 	}
 	in.say("\n  If a firewall protects this server, allow TCP port %d.", o.Port)
 	if !useSystemd {
-		in.say("\n  systemd is not in use here, so start ngmym yourself:\n    %s serve --config %s", binaryPath, configPath)
+		in.say("\n  systemd is not in use here, so start ngmym yourself:\n    %s serve --config %s", in.bin, configPath)
 	}
 	in.say("\n  Undo with: ngmym uninstall")
 }
