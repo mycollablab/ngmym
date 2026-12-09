@@ -4,21 +4,22 @@ set -e
 
 [ "$1" = configure ] || exit 0
 
-manifest=/var/lib/ngmym/install.json
-unit=/etc/systemd/system/ngmym.service
-
-if [ ! -f "$manifest" ]; then
+if [ ! -f /var/lib/ngmym/install.json ]; then
 	echo "ngmym is installed. Set it up with:  sudo ngmym install"
 	exit 0
 fi
 
-# Already set up: restart the service on the new binary.
-if [ -f "$unit" ] && ! grep -q '^ExecStart=/usr/bin/ngmym ' "$unit"; then
-	echo "ngmym: the service still runs an earlier binary outside the package."
-	echo "       Run \"sudo ngmym install\" once to switch it to /usr/bin/ngmym."
-	exit 0
-fi
-if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
-	systemctl try-restart ngmym.service || echo "ngmym: restarting the service failed; see: journalctl -u ngmym"
+# Already set up: run the new binary's installer without questions, as an
+# upgrade from the web interface does. It keeps every setting, refreshes
+# the service unit, the sudo rule and the nginx hook where the new version
+# changed them, moves a server installed with get.sh over to /usr/bin/ngmym,
+# and restarts the service. A failure must not leave the package
+# half-configured: say what to do and go on.
+if ! /usr/bin/ngmym install --yes; then
+	echo "ngmym: setting up the new version failed (see above)."
+	echo "       Your sites keep serving. Fix the cause and run: sudo ngmym install"
+	if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+		systemctl try-restart ngmym.service || true
+	fi
 fi
 exit 0

@@ -90,12 +90,14 @@ glibc 2.38 or newer: Ubuntu 24.04, Debian 13 or later. `ngmym-lite` has no
 library dependencies and installs anywhere. The two replace each other.
 
 With the package, apt does the upgrades: `sudo apt upgrade` installs the new
-binary and restarts the service. The upgrade button in Settings and `ngmym
+binary and runs its installer without questions, exactly as an upgrade from
+the web interface does, so settings are kept and the service restarts on the
+new version. The upgrade button in Settings and `ngmym
 upgrade` say so instead of replacing the file apt owns. `sudo apt remove
 ngmym` runs `ngmym uninstall` first (the data stays); `sudo apt purge ngmym`
-also deletes the data. A server set up with `get.sh` switches to the package
-by installing it and running `sudo ngmym install` once, which removes the old
-copy in `/usr/local/bin`.
+also deletes the data. A server set up with `get.sh` switches over by adding the
+repository and installing the package: its installer moves the service to
+`/usr/bin/ngmym` and removes the old copy in `/usr/local/bin`.
 
 ### By hand
 
