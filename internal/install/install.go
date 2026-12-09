@@ -272,6 +272,14 @@ func Run(ctx context.Context, opt Options) error {
 			return fmt.Errorf("install failed at %q", s.name)
 		}
 	}
+	// Moving from get.sh to the package: the old copy is removed only now.
+	// Until the service unit pointed at the packaged binary and the whole
+	// path was verified, a rollback could leave the unit pointing at it.
+	if in.packaged {
+		if err := in.dropUnpackagedBinary(); err != nil {
+			in.say("  warning: could not remove %s: %v", binaryPath, err)
+		}
+	}
 	in.report(useSystemd)
 	return nil
 }
@@ -415,7 +423,7 @@ func (in *installer) mkdir(path string, mode os.FileMode) error {
 
 func (in *installer) stepBinary() error {
 	if in.packaged {
-		return in.dropUnpackagedBinary()
+		return nil // the earlier copy, if any, goes once everything worked
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -453,7 +461,8 @@ func (in *installer) stepBinary() error {
 
 // dropUnpackagedBinary removes the copy an installation without the package
 // left in /usr/local/bin: it is on PATH before /usr/bin and would shadow the
-// packaged binary. Only a copy the installer itself put there goes.
+// packaged binary. Only a copy the installer itself put there goes. Run
+// after a successful installation only.
 func (in *installer) dropUnpackagedBinary() error {
 	kept := in.m.Entries[:0]
 	found, before := false, 0
