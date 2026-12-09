@@ -5,7 +5,21 @@ set -e
 [ "$1" = configure ] || exit 0
 
 if [ ! -f /var/lib/ngmym/install.json ]; then
-	echo "ngmym is installed. Set it up with:  sudo ngmym install"
+	# Not set up yet. apt prints a lot; make the next step stand out.
+	cat <<'BANNER'
+
+  +--------------------------------------------------------------------+
+  |  ngmym is installed but not set up yet; nginx is unchanged so far. |
+  |  To finish, run:                                                   |
+  |                                                                    |
+  |      sudo ngmym install                                            |
+  |                                                                    |
+  |  It asks a few questions (server name, HTTPS port, admin account), |
+  |  shows every change it will make and waits for a yes. For an       |
+  |  unattended setup, see: ngmym install -h                           |
+  +--------------------------------------------------------------------+
+
+BANNER
 	exit 0
 fi
 

@@ -5,7 +5,9 @@ binaries are attached to each release.
 
 ## Unreleased
 
-Nothing yet.
+- After `apt install ngmym` on a server that is not set up yet, a framed
+  notice says that nginx is unchanged so far and that `sudo ngmym install`
+  finishes the setup. `ngmym` without a command says the same.
 
 ## v0.1.2
 
