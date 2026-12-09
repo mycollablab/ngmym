@@ -8,8 +8,8 @@ binaries are attached to each release.
 - ngmym is published as Debian packages (`ngmym` and `ngmym-lite`, amd64 and
   arm64) with every release, and as a signed apt repository on GitHub Pages:
   `deb https://mycollablab.github.io/ngmym/apt stable main`. See the README
-  for the setup lines. With the package, apt upgrades ngmym and restarts the
-  service; the upgrade button in Settings and `ngmym upgrade` point to apt
+  for the setup lines. With the package, `apt upgrade` installs the new
+  version and re-runs its installer, as an upgrade from the browser does; the upgrade button in Settings and `ngmym upgrade` point to apt
   instead of replacing the binary. `apt remove` runs `ngmym uninstall`,
   `apt purge` also deletes the data.
 
