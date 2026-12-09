@@ -54,6 +54,9 @@ Run "ngmym <command> -h" for the flags of a command.
 func main() {
 	if len(os.Args) < 2 {
 		fmt.Fprint(os.Stderr, usage)
+		if _, err := os.Stat(filepath.Join(config.Default().DataDir, "install.json")); errors.Is(err, os.ErrNotExist) {
+			fmt.Fprint(os.Stderr, "\nngmym is not set up on this server yet. Start with: sudo ngmym install\n")
+		}
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
