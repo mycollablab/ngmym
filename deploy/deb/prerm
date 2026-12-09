@@ -1,0 +1,13 @@
+#!/bin/sh
+# Before the package removes /usr/bin/ngmym.
+set -e
+
+# "remove" alone: the package goes away. Not on upgrade, and not when
+# ngmym and ngmym-lite take each other's place ("remove in-favour ...").
+if [ "$1" = remove ] && [ -z "${2:-}" ] && [ -f /var/lib/ngmym/install.json ]; then
+	# Undo what "ngmym install" did (service, nginx include, sudo rule,
+	# system user) while the binary is still here. Data and settings stay
+	# until the package is purged.
+	/usr/bin/ngmym uninstall || echo "ngmym: \"ngmym uninstall\" failed; finish by hand if needed"
+fi
+exit 0

@@ -4,6 +4,8 @@
 #   - A tag like v0.1.0 becomes a release with that name.
 #   - Every commit on main refreshes the pre-release "edge": the newest build,
 #     for trying changes before they are released.
+#   - Each build is also packaged as .deb files. After a numbered release,
+#     the pages workflow rebuilds the apt repository on GitHub Pages.
 name: release
 on:
   push:
@@ -52,6 +54,14 @@ jobs:
           mkdir out
           cp bin/ngmym out/ngmym-linux-${{ matrix.arch }}
           cp bin/ngmym-lite out/ngmym-lite-linux-${{ matrix.arch }}
+      - name: Debian packages
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          deploy/deb/build-deb.sh "$VERSION" "$ARCH" full bin/ngmym out
+          deploy/deb/build-deb.sh "$VERSION" "$ARCH" lite bin/ngmym-lite out
+          for f in out/*.deb; do dpkg-deb --info "$f" | sed -n '/Package:/,/Depends:/p'; done
       - uses: actions/upload-artifact@v7
         with:
           name: binaries-${{ matrix.arch }}
@@ -65,6 +75,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write     # to create the release
+      actions: write      # to start the pages workflow (apt repository)
       id-token: write     # for the build attestation
       attestations: write
     steps:
@@ -73,17 +84,24 @@ jobs:
           path: out
           pattern: binaries-*
           merge-multiple: true
-      - run: cd out && chmod +x ngmym-* && sha256sum ngmym-* > SHA256SUMS && cat SHA256SUMS
+      - run: cd out && chmod +x ngmym-linux-* ngmym-lite-linux-* && sha256sum ngmym* > SHA256SUMS && cat SHA256SUMS
       # A signed statement of where and from which commit each binary was
       # built. Check one with: gh attestation verify <file> --repo mycollablab/ngmym
       - uses: actions/attest-build-provenance@v4
         with:
-          subject-path: out/ngmym-*
+          subject-path: out/ngmym*
       - name: Publish the release for a tag
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
+      # Pages may only deploy from main, so the repository is rebuilt by a
+      # run of the pages workflow on main rather than from this tag.
+      - name: Refresh the apt repository
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main
       - name: Refresh the edge build
         if: github.ref_type == 'branch'
         env:

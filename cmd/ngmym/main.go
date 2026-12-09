@@ -601,6 +601,9 @@ func runUpgrade(ctx context.Context, args []string) error {
 		if !upgrade.ValidChannel(channel) {
 			return usageError(use)
 		}
+		if upgrade.Packaged() {
+			return errors.New(upgrade.PackagedHint)
+		}
 		if args[0] == "--detached" {
 			return upgrade.Detach(ctx, channel)
 		}
@@ -629,11 +632,18 @@ func runUpgrade(ctx context.Context, args []string) error {
 		}
 		fmt.Printf("installed: %s\n%-9s  %s\n", version, channel+":", rel.Version)
 		if upgrade.Newer(version, rel) {
-			fmt.Println("An upgrade is available: sudo ngmym upgrade --channel " + channel)
+			if upgrade.Packaged() {
+				fmt.Println("An upgrade is available: sudo apt update && sudo apt upgrade")
+			} else {
+				fmt.Println("An upgrade is available: sudo ngmym upgrade --channel " + channel)
+			}
 		} else {
 			fmt.Println("Nothing newer on this channel.")
 		}
 		return nil
+	}
+	if upgrade.Packaged() {
+		return errors.New(upgrade.PackagedHint)
 	}
 	if os.Geteuid() != 0 {
 		return errors.New("ngmym upgrade must run as root (try: sudo ngmym upgrade)")

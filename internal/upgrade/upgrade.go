@@ -36,8 +36,11 @@ const Repo = "mycollablab/ngmym"
 
 const (
 	BinaryPath = "/usr/local/bin/ngmym"
-	Unit       = "ngmym-upgrade"
-	statusFile = "upgrade.json"
+	// PackagedPath is where the Debian/Ubuntu package puts the binary. apt
+	// owns that file, so ngmym never replaces it itself: apt upgrades it.
+	PackagedPath = "/usr/bin/ngmym"
+	Unit         = "ngmym-upgrade"
+	statusFile   = "upgrade.json"
 )
 
 // Overridden in tests.
@@ -447,11 +450,11 @@ func SudoCommands() []string {
 // Supported says whether this server can be upgraded from the web
 // interface, and if not, why.
 func Supported(ctx context.Context) (bool, string) {
-	self, err := os.Executable()
-	if err == nil {
-		self, err = filepath.EvalSymlinks(self)
+	self := running()
+	if self == PackagedPath {
+		return false, PackagedHint
 	}
-	if err != nil || self != BinaryPath {
+	if self != BinaryPath {
 		return false, "ngmym was not set up by its installer on this server (it does not run from " + BinaryPath + ")"
 	}
 	if _, err := exec.LookPath("systemd-run"); err != nil {
@@ -467,6 +470,25 @@ func Supported(ctx context.Context) (bool, string) {
 	}
 	return true, ""
 }
+
+// PackagedHint says how a packaged installation is upgraded.
+const PackagedHint = "ngmym was installed with apt on this server: upgrade it with sudo apt update && sudo apt upgrade"
+
+// running is the path of the running binary, symlinks resolved, or "".
+func running() string {
+	self, err := os.Executable()
+	if err == nil {
+		self, err = filepath.EvalSymlinks(self)
+	}
+	if err != nil {
+		return ""
+	}
+	return self
+}
+
+// Packaged says whether the running binary is the one the apt package
+// installed.
+func Packaged() bool { return running() == PackagedPath }
 
 // Start asks for an upgrade from inside the service: directly as root, or
 // through the sudo rule.

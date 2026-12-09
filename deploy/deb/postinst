@@ -1,0 +1,24 @@
+#!/bin/sh
+# After the package put /usr/bin/ngmym in place (install or upgrade).
+set -e
+
+[ "$1" = configure ] || exit 0
+
+manifest=/var/lib/ngmym/install.json
+unit=/etc/systemd/system/ngmym.service
+
+if [ ! -f "$manifest" ]; then
+	echo "ngmym is installed. Set it up with:  sudo ngmym install"
+	exit 0
+fi
+
+# Already set up: restart the service on the new binary.
+if [ -f "$unit" ] && ! grep -q '^ExecStart=/usr/bin/ngmym ' "$unit"; then
+	echo "ngmym: the service still runs an earlier binary outside the package."
+	echo "       Run \"sudo ngmym install\" once to switch it to /usr/bin/ngmym."
+	exit 0
+fi
+if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+	systemctl try-restart ngmym.service || echo "ngmym: restarting the service failed; see: journalctl -u ngmym"
+fi
+exit 0

@@ -1,0 +1,9 @@
+#!/bin/sh
+# After the package is gone. "apt purge" also deletes what ngmym kept:
+# settings, database, certificates and the nginx configuration it generated.
+set -e
+
+if [ "$1" = purge ]; then
+	rm -rf /etc/ngmym /var/lib/ngmym /etc/nginx/ngmym /var/cache/nginx-ngmym
+fi
+exit 0

@@ -184,6 +184,16 @@ sudo ./ngmym install</code></pre>
   </div>
   <p>The first line downloads the right binary for the machine and checks its checksum. The second checks the server, asks a few questions,
     shows every change it will make and waits for a yes. If nginx is missing it offers to install it. <code>sudo ngmym uninstall</code> reverses it.</p>
+  <p>On Debian or Ubuntu you can install it with apt instead, and apt keeps it up to date:</p>
+  <div class="code">
+    <pre><code id="apt">sudo install -d -m 0755 /etc/apt/keyrings
+curl -fsSL https://mycollablab.github.io/ngmym/apt/ngmym.asc | sudo tee /etc/apt/keyrings/ngmym.asc &gt;/dev/null
+echo "deb [signed-by=/etc/apt/keyrings/ngmym.asc] https://mycollablab.github.io/ngmym/apt stable main" | sudo tee /etc/apt/sources.list.d/ngmym.list
+sudo apt update &amp;&amp; sudo apt install ngmym
+sudo ngmym install</code></pre>
+    <button type="button" class="copy" data-copy="apt">Copy</button>
+  </div>
+  <p>The <code>ngmym</code> package needs Ubuntu 24.04, Debian 13 or newer; <code>ngmym-lite</code> (no analytics) installs on any release.</p>
   <dl class="req">
     <div><dt>System</dt><dd>Linux on x86-64 or arm64</dd></div>
     <div><dt>nginx</dt><dd>1.22 or newer, as packaged by your distribution</dd></div>
