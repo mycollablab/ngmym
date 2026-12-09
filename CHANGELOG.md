@@ -5,7 +5,11 @@ binaries are attached to each release.
 
 ## Unreleased
 
-Nothing yet.
+- Installing the apt package on a server set up with `get.sh` removed the
+  old `/usr/local/bin/ngmym` before the rest of the setup had run. If a
+  later step then failed and was rolled back, the service still pointed at
+  the removed file and stayed down. The old copy is now removed only after
+  the setup has succeeded.
 
 ## v0.1.3
 
