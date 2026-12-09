@@ -5,13 +5,23 @@ binaries are attached to each release.
 
 ## Unreleased
 
-- ngmym is published as Debian packages (`ngmym` and `ngmym-lite`, amd64 and
-  arm64) with every release, and as a signed apt repository on GitHub Pages:
-  `deb https://mycollablab.github.io/ngmym/apt stable main`. See the README
-  for the setup lines. With the package, `apt upgrade` installs the new
-  version and re-runs its installer, as an upgrade from the browser does; the upgrade button in Settings and `ngmym upgrade` point to apt
-  instead of replacing the binary. `apt remove` runs `ngmym uninstall`,
-  `apt purge` also deletes the data.
+Nothing yet.
+
+## v0.1.2
+
+- ngmym can be installed and upgraded with apt on Debian and Ubuntu. Every
+  release now carries Debian packages (`ngmym` and `ngmym-lite`, amd64 and
+  arm64), and a signed apt repository on GitHub Pages serves them:
+  `deb https://mycollablab.github.io/ngmym/apt stable main` (setup lines in
+  the README). The packages install nginx with ngmym when it is missing.
+  `ngmym` needs Ubuntu 24.04, Debian 13 or newer; `ngmym-lite` installs on
+  any release.
+- With the package, `sudo apt upgrade` installs a new version and re-runs
+  its installer, as an upgrade from the browser does. The upgrade button in
+  Settings and `ngmym upgrade` point to apt instead of replacing the binary
+  apt owns. `apt remove` runs `ngmym uninstall`; `apt purge` also deletes
+  the data. A server installed with `get.sh` moves over by installing the
+  package.
 
 ## v0.1.1
 
