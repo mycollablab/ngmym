@@ -5,6 +5,10 @@ binaries are attached to each release.
 
 ## Unreleased
 
+Nothing yet.
+
+## v0.1.5
+
 - Visitor analytics, from the access log and without cookies: visitors and
   page views, browsers, operating systems, devices, traffic sources,
   referring sites, campaigns, languages and bots. A "People / Bots" switch
@@ -25,6 +29,9 @@ binaries are attached to each release.
   limits.
 - The request log shows each request's browser, device, location and
   whether it came from a bot.
+- Security: golang.org/x/net 0.64.0 (GO-2026-7051, excessive CPU use when
+  processing international domain names) and klauspost/compress 1.20.2
+  (panic on some zstd frames).
 
 ## v0.1.4
 
