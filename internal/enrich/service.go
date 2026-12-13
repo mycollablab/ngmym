@@ -168,11 +168,15 @@ func (s *Service) Update(ctx context.Context, in Settings) (Settings, error) {
 			if p.path == "" {
 				continue
 			}
-			if !filepath.IsAbs(p.path) || len(p.path) > maxPathLength || !strings.HasSuffix(p.path, ".mmdb") {
+			// An administrator names a file on this server. Only a plain
+			// absolute path to an .mmdb file, and only a regular file: it is
+			// then only ever opened as a MaxMind DB.
+			if strings.Contains(p.path, "..") || !filepath.IsAbs(p.path) || filepath.Clean(p.path) != p.path ||
+				len(p.path) > maxPathLength || !strings.HasSuffix(p.path, ".mmdb") {
 				return bad("the %s must be the full path of an .mmdb file", p.name)
 			}
-			if _, err := os.Stat(p.path); err != nil {
-				return bad("the %s %s cannot be read: %v", p.name, p.path, err)
+			if fi, err := os.Stat(p.path); err != nil || !fi.Mode().IsRegular() {
+				return bad("the %s %s is not a file ngmym can read", p.name, p.path)
 			}
 		}
 		if next.LocationFile == "" {
