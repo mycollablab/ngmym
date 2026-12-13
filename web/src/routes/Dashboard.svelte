@@ -171,7 +171,10 @@
     vs: { pageViews: number; visitors: number };
     countries: VRow[]; devices: VRow[]; browsers: VRow[]; oses: VRow[]; sources: VRow[]; referrers: VRow[];
     campaigns: VRow[]; langs: VRow[]; networks: VRow[]; bots: VRow[];
+    visits: { visits: number; bounces: number; pageViews: number; durationS: number };
+    entries: VisitRow[]; exits: VisitRow[];
   }
+  type VisitRow = { key: string | null; visits: number; bounces: number; pageViews: number; durationS: number };
   const VISITORS = `query Visitors($v: Filter, $b: Filter) {
     vs: summary(filter: $v) { pageViews visitors }
     countries: top(filter: $v, dimension: COUNTRY, limit: 10, orderBy: VISITORS) { key label requests pageViews visitors }
@@ -184,7 +187,19 @@
     langs: top(filter: $v, dimension: LANG, limit: 8, orderBy: VISITORS) { key label requests pageViews visitors }
     networks: top(filter: $v, dimension: ASN, limit: 9, orderBy: VISITORS) { key label requests pageViews visitors }
     bots: top(filter: $b, dimension: BROWSER, limit: 8) { key label requests pageViews visitors }
+    visits(filter: $v) { visits bounces pageViews durationS }
+    entries: visitTop(filter: $v, by: ENTRY_PAGE, limit: 8) { key visits bounces pageViews durationS }
+    exits: visitTop(filter: $v, by: EXIT_PAGE, limit: 8) { key visits bounces pageViews durationS }
   }`;
+  // A visit's length in words: "45 s", "3 min 20 s", "1 h 5 min".
+  function length(seconds: number): string {
+    if (seconds > 0 && seconds < 1) return 'under 1 s';
+    const s = Math.round(seconds);
+    if (s < 60) return `${s} s`;
+    if (s < 3600) return `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}`;
+    return `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`;
+  }
+  const ratio = (a: number, b: number) => (b ? a / b : 0);
   let vdata = $state<VisitorData | null>(null);
   let vseq = 0;
   async function loadVisitors(v: Record<string, unknown>, b: Record<string, unknown>, nodes: string) {
@@ -528,6 +543,32 @@
   </section>
 {/snippet}
 
+{#snippet visitPanel(title: string, rows: VisitRow[], entry: boolean)}
+  {@const max = Math.max(1, ...rows.map((r) => r.visits))}
+  <section class="card flush">
+    <header class="spread"><h2>{title}</h2><p class="muted">{entry ? 'where visits start' : 'where visits end'}</p></header>
+    {#if rows.length}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Page</th><th class="right">Visits</th><th class="right">{entry ? 'Bounce' : 'Pages'}</th></tr></thead>
+          <tbody>
+            {#each rows as row (row.key)}
+              <tr>
+                <td class="keycell">
+                  <div class="bar" style="width:{(row.visits / max) * 100}%"></div>
+                  <span class="mono key" title={row.key ?? ''}>{row.key ?? '(unknown)'}</span>
+                </td>
+                <td class="right num nowrap">{num(row.visits)}</td>
+                <td class="right num nowrap">{entry ? percent(ratio(row.bounces, row.visits)) : ratio(row.pageViews, row.visits).toFixed(1)}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    {:else}<div class="empty">{loading ? 'Loading...' : 'Nothing to show.'}</div>{/if}
+  </section>
+{/snippet}
+
 {#if vdata}
   <div class="spread vhead">
     <div class="row" style="align-items:baseline;gap:8px">
@@ -536,6 +577,19 @@
     </div>
     {#if geoSource === 'dbip'}<p class="muted attribution"><a href="https://db-ip.com" target="_blank" rel="noreferrer">IP geolocation by DB-IP</a></p>{/if}
   </div>
+  {#if vdata.visits}
+    {@const vs = vdata.visits}
+    <div class="tiles">
+      <div class="card tile"><div class="label">Visits</div><div class="value num">{short(vs.visits)}</div>
+        <div class="sub">page views less than 30 min apart</div></div>
+      <div class="card tile"><div class="label">Pages per visit</div><div class="value num">{ratio(vs.pageViews, vs.visits).toFixed(1)}</div>
+        <div class="sub num">{num(vs.pageViews)} page views</div></div>
+      <div class="card tile"><div class="label">Bounce rate</div><div class="value num">{percent(ratio(vs.bounces, vs.visits))}</div>
+        <div class="sub num">{num(vs.bounces)} visits of one page</div></div>
+      <div class="card tile"><div class="label">Average visit</div><div class="value num">{length(ratio(vs.durationS, vs.visits - vs.bounces))}</div>
+        <div class="sub">visits of more than one page</div></div>
+    </div>
+  {/if}
   <div class="grid2">
     {#if geoSource}
       {@render panel('Countries', 'country', vdata.countries)}
@@ -551,6 +605,8 @@
     {#if known(vdata.campaigns).length}{@render panel('Campaigns', 'utm_campaign', vdata.campaigns, 'utm_campaign tag', true)}{/if}
     {@render panel('Languages', 'lang', vdata.langs, 'the browser\'s first choice', true)}
     {#if geoSource && known(vdata.networks).length}{@render panel('Networks', 'asn', vdata.networks, 'internet provider or host', true)}{/if}
+    {@render visitPanel('Entry pages', vdata.entries, true)}
+    {@render visitPanel('Exit pages', vdata.exits, false)}
     {#if who !== 'bots'}{@render panel('Bots and scripts', 'bot', vdata.bots, 'requests, all kinds')}{/if}
   </div>
 {/if}

@@ -50,6 +50,16 @@ func (a *analyticsAPI) register(mux *http.ServeMux) {
 		}
 		return q.TopBy(ctx, f, v.Get("dim"), by, limit)
 	})
+	a.handle(mux, "visits", func(ctx context.Context, f analytics.Filter, _ url.Values) (any, error) {
+		return q.Visits(ctx, f)
+	})
+	a.handle(mux, "visit-top", func(ctx context.Context, f analytics.Filter, v url.Values) (any, error) {
+		limit, err := intParam(v, "limit", 20, 1, 100)
+		if err != nil {
+			return nil, err
+		}
+		return q.VisitTop(ctx, f, v.Get("by"), limit)
+	})
 	a.handle(mux, "requests", a.requests)
 	// How each host's most recent requests went: what the live indicator on
 	// the hosts page shows. The range (default: the last hour) bounds how

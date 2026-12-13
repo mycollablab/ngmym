@@ -10,6 +10,9 @@ binaries are attached to each release.
   referring sites, campaigns, languages and bots. A "People / Bots" switch
   filters the whole dashboard, and clicking a country, browser or source
   filters by it. Requests already stored are filled in after the upgrade.
+- Visits: page views of a visitor less than 30 minutes apart. The dashboard
+  shows visits, pages per visit, bounce rate, average visit length, and
+  entry and exit pages.
 - Visitor locations (country, region, city, network) from an IP database
   kept on the server: DB-IP Lite (free, downloaded monthly), MaxMind
   GeoLite2 (free account), or your own `.mmdb` files. Off until chosen in

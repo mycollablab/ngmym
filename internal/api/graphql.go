@@ -137,6 +137,20 @@ type Latency {
   overTime: [LatencyBucket!]!
 }
 
+"Visits: a visitor's page views with less than 30 minutes between them. All fields are sums, so ratios (pages per visit, bounce rate, average length) are worked out by the reader."
+type Visits {
+  visits: BigInt!
+  "visits of a single page view"
+  bounces: BigInt!
+  pageViews: BigInt!
+  "sum of the visits' lengths, first to last page view, in seconds"
+  durationS: Float!
+}
+
+enum VisitDimension { ENTRY_PAGE EXIT_PAGE ENTRY_SOURCE ENTRY_REF }
+
+type VisitRow { key: String visits: BigInt! bounces: BigInt! pageViews: BigInt! durationS: Float! }
+
 type TopRow { key: String label: String requests: BigInt! pageViews: BigInt! visitors: BigInt! bytes: BigInt! p95Us: Float }
 
 type Request {
@@ -196,6 +210,9 @@ type Query {
   timeseries(filter: Filter, metric: Metric = REQUESTS): Series!
   status(filter: Filter): StatusBreakdown!
   latency(filter: Filter): Latency!
+  "Only page views count; the traffic filter applies as usual."
+  visits(filter: Filter): Visits!
+  visitTop(filter: Filter, by: VisitDimension!, limit: Int = 20): [VisitRow!]!
   top(filter: Filter, dimension: Dimension!, limit: Int = 20, orderBy: TopOrder = REQUESTS): [TopRow!]!
   "Raw requests, newest first."
   requests(filter: Filter, limit: Int = 100, before: String): RequestPage!
@@ -518,6 +535,42 @@ func (r *gqlRoot) Top(ctx context.Context, args struct {
 		for i, t := range rows {
 			out[i] = gqlTopRow{Key: t.Key, Label: t.Label, Requests: big(t.Requests), PageViews: big(t.PageViews),
 				Visitors: big(t.Visitors), Bytes: big(t.Bytes), P95Us: t.P95US}
+		}
+		return out, err
+	})
+}
+
+type gqlVisits struct {
+	Visits, Bounces, PageViews BigInt
+	DurationS                  float64
+}
+
+type gqlVisitRow struct {
+	Key                        *string
+	Visits, Bounces, PageViews BigInt
+	DurationS                  float64
+}
+
+func (r *gqlRoot) Visits(ctx context.Context, args struct{ Filter *gqlFilter }) (gqlVisits, error) {
+	return gqlRun(r, ctx, "visits", args.Filter, nil, func(f analytics.Filter) (gqlVisits, error) {
+		v, err := r.s.Querier.Visits(ctx, f)
+		return gqlVisits{big(v.Visits), big(v.Bounces), big(v.PageViews), v.DurationS}, err
+	})
+}
+
+func (r *gqlRoot) VisitTop(ctx context.Context, args struct {
+	Filter *gqlFilter
+	By     string
+	Limit  int32
+}) ([]gqlVisitRow, error) {
+	if args.Limit < 1 || args.Limit > 100 {
+		return nil, errors.New("limit must be between 1 and 100")
+	}
+	return gqlRun(r, ctx, "visitTop", args.Filter, []any{args.By, args.Limit}, func(f analytics.Filter) ([]gqlVisitRow, error) {
+		rows, err := r.s.Querier.VisitTop(ctx, f, strings.ToLower(args.By), int(args.Limit))
+		out := make([]gqlVisitRow, len(rows))
+		for i, x := range rows {
+			out[i] = gqlVisitRow{x.Key, big(x.Visits), big(x.Bounces), big(x.PageViews), x.DurationS}
 		}
 		return out, err
 	})

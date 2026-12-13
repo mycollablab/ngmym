@@ -606,3 +606,89 @@ func iptr(n sql.NullInt64) *int64 {
 	}
 	return &n.Int64
 }
+
+// ---- visits ----
+
+// VisitGap ends a visit: a visitor's next page view after this long starts
+// a new one (the common 30 minutes).
+const VisitGap = 30 * time.Minute
+
+// Visits are put together at query time from page views: one visitor id's
+// page views with less than VisitGap between them form a visit. Visitor ids
+// change daily, so a visit never spans midnight UTC. Everything here is a
+// sum, so answers of several nodes can be added up; ratios (pages per
+// visit, bounce rate, average length) are for the reader to work out.
+type VisitStats struct {
+	Visits    int64   `json:"visits"`
+	Bounces   int64   `json:"bounces"`    // visits of a single page view
+	PageViews int64   `json:"page_views"` // in all visits
+	DurationS float64 `json:"duration_s"` // sum of the visits' lengths (first to last page view)
+}
+
+// VisitRow is one entry page, exit page or entry source.
+type VisitRow struct {
+	Key       *string `json:"key"`
+	Visits    int64   `json:"visits"`
+	Bounces   int64   `json:"bounces"`
+	PageViews int64   `json:"page_views"`
+	DurationS float64 `json:"duration_s"`
+}
+
+// visitsSQL builds the visits of the page views in src.
+func visitsSQL(src string) string {
+	gap := fmt.Sprintf("INTERVAL '%d seconds'", int64(VisitGap/time.Second))
+	return `WITH pv AS (
+		SELECT visitor, ts, path, source, ref_domain` + src + ` AND page_view AND visitor IS NOT NULL
+	), marked AS (
+		SELECT *, CASE WHEN ts - lag(ts) OVER (PARTITION BY visitor ORDER BY ts) <= ` + gap + ` THEN 0 ELSE 1 END AS starts FROM pv
+	), numbered AS (
+		SELECT *, sum(starts) OVER (PARTITION BY visitor ORDER BY ts ROWS UNBOUNDED PRECEDING) AS n FROM marked
+	), visits AS (
+		SELECT count(*) AS pages, epoch(max(ts)) - epoch(min(ts)) AS secs,
+			arg_min(path, ts) AS entry_page, arg_max(path, ts) AS exit_page,
+			arg_min(source, ts) AS entry_source, arg_min(CASE WHEN source IS DISTINCT FROM 'internal' THEN ref_domain END, ts) AS entry_ref
+		FROM numbered GROUP BY visitor, n
+	)`
+}
+
+func (q *Querier) Visits(ctx context.Context, f Filter) (VisitStats, error) {
+	var s VisitStats
+	err := q.run(ctx, f, func(src string) string {
+		return visitsSQL(src) + ` SELECT count(*), count(*) FILTER (WHERE pages = 1), coalesce(sum(pages), 0)::BIGINT,
+			round(coalesce(sum(secs), 0), 3)::DOUBLE FROM visits`
+	}, nil, func(r *sql.Rows) error {
+		return r.Scan(&s.Visits, &s.Bounces, &s.PageViews, &s.DurationS)
+	})
+	return s, err
+}
+
+var visitDims = map[string]string{
+	"entry_page":   "entry_page",
+	"exit_page":    "exit_page",
+	"entry_source": "entry_source",
+	"entry_ref":    "entry_ref",
+}
+
+// VisitTop lists entry pages, exit pages, entry sources or referring sites
+// of visits, most visits first.
+func (q *Querier) VisitTop(ctx context.Context, f Filter, by string, limit int) ([]VisitRow, error) {
+	col, ok := visitDims[by]
+	if !ok {
+		return nil, fmt.Errorf("%w: by", ErrBadParam)
+	}
+	out := []VisitRow{}
+	err := q.run(ctx, f, func(src string) string {
+		return visitsSQL(src) + ` SELECT ` + col + ` AS k, count(*) AS v, count(*) FILTER (WHERE pages = 1),
+			sum(pages)::BIGINT, round(sum(secs), 3)::DOUBLE FROM visits GROUP BY k ORDER BY v DESC, k LIMIT ?`
+	}, []any{limit}, func(r *sql.Rows) error {
+		var x VisitRow
+		var k sql.NullString
+		if err := r.Scan(&k, &x.Visits, &x.Bounces, &x.PageViews, &x.DurationS); err != nil {
+			return err
+		}
+		x.Key = sptr(k)
+		out = append(out, x)
+		return nil
+	})
+	return out, err
+}

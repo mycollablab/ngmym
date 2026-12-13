@@ -487,6 +487,13 @@ by ngmym as each line arrives: there is no cookie and no script in your pages.
 | Language | The first choice in `Accept-Language` |
 | Country, region, city, network | The address, looked up in an IP database on the server itself (see below) |
 
+**Visits** are put together from page views: one visitor's page views with
+less than 30 minutes between them. The dashboard shows visits, pages per
+visit, bounce rate (visits of a single page), the average length of visits
+of more than one page (first to last page view: the time spent on the last
+page is not in the log), and entry and exit pages. Visitor ids change daily,
+so a visit ends at midnight UTC.
+
 The "People" and "Bots" buttons filter every panel; clicking a country, browser,
 source and so on filters by it. The visitor panels count page views by people
 unless "Bots" is picked. Requests stored by an earlier version are filled in
@@ -522,8 +529,10 @@ API: the analytics filter takes `traffic` (`humans` or `bots`),
 `page_views=true`, and `browser`, `os`, `device`, `country`, `asn`,
 `ref_domain`, `source`, `utm_source`, `utm_medium`, `utm_campaign` and `lang`;
 `/api/analytics/top` takes those as `dim` and `order=visitors` or
-`order=page_views`. GraphQL has the same as `Filter` fields, `Dimension`
-values and `top(orderBy:)`. Settings: `GET`/`PUT /api/v1/settings/visitors`
+`order=page_views`; `/api/analytics/visits` and `/api/analytics/visit-top?by=`
+(`entry_page`, `exit_page`, `entry_source`, `entry_ref`) answer in sums
+(visits, bounces, page views, seconds) so that cluster nodes add up. GraphQL has the same as `Filter` fields, `Dimension`
+values, `top(orderBy:)`, `visits` and `visitTop`. Settings: `GET`/`PUT /api/v1/settings/visitors`
 and `POST /api/v1/settings/visitors/update`.
 
 ## Clustering
