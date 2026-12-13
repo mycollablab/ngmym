@@ -18,6 +18,7 @@ import (
 	"github.com/mycollablab/ngmym/internal/analytics"
 	"github.com/mycollablab/ngmym/internal/auth"
 	"github.com/mycollablab/ngmym/internal/cluster"
+	"github.com/mycollablab/ngmym/internal/enrich"
 	"github.com/mycollablab/ngmym/internal/ingest"
 	"github.com/mycollablab/ngmym/internal/nginx"
 	"github.com/mycollablab/ngmym/internal/store"
@@ -42,6 +43,7 @@ type Deps struct {
 	Querier        *analytics.Querier // nil when analytics are off
 	// AnalyticsOff says why this server records no analytics; "" when it does.
 	AnalyticsOff string
+	Visitors     *enrich.Service // visitor analytics settings; nil when analytics are off
 	WriterStats  func() analytics.WriterStats
 	IngestStats  func() ingest.Stats
 	Retention    func() time.Duration
@@ -87,6 +89,7 @@ func New(d Deps) http.Handler {
 	s.registerGraphQL()
 	s.registerAdminSite()
 	s.registerUpdate()
+	s.registerVisitorSettings()
 	s.registerCluster()
 
 	s.mux.Handle("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

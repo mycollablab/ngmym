@@ -2,7 +2,7 @@
   import { get, gql, gqlNodes, errorText, timeRanges, retentionHours, type NodeReport, type RequestRow, type HostRef } from '../lib/api';
   import { cluster, nodesParam } from '../lib/state.svelte';
   import NodePicker from '../components/NodePicker.svelte';
-  import { bytes, micros } from '../lib/format';
+  import { bytes, micros, countryName } from '../lib/format';
 
   let range = $state('-1h');
   let ranges = $state(timeRanges(72));
@@ -107,7 +107,7 @@
               <td><span class="badge {tone(r.status)}">{r.status}</span></td>
               <td class="mono">{r.method ?? '-'}</td>
               <td class="pathcell"><span class="mono path" title={(r.host ?? '') + (r.path ?? '')}><span class="muted">{r.host}</span>{r.path}{r.query ? '?' + r.query : ''}</span></td>
-              <td class="mono nowrap">{r.client_ip ?? '-'}</td>
+              <td class="nowrap"><span class="mono">{r.client_ip ?? '-'}</span>{#if r.country}<span class="muted" title={countryName(r.country)}> {r.country}</span>{/if}{#if r.is_bot}<span class="badge small-badge">bot</span>{/if}</td>
               <td class="right num nowrap">{micros(r.request_time_us)}</td>
               <td class="right num nowrap">{bytes(r.bytes_sent)}</td>
             </tr>
@@ -119,6 +119,8 @@
                   <dt>Upstream</dt><dd class="mono">{r.upstream_addr ?? 'none'}{r.upstream_status ? `, status ${r.upstream_status}` : ''}{r.upstream_time_us != null ? `, ${micros(r.upstream_time_us)}` : ''}</dd>
                   <dt>Referer</dt><dd class="mono">{r.referer ?? '-'}</dd>
                   <dt>User agent</dt><dd class="mono">{r.user_agent ?? '-'}</dd>
+                  {#if r.browser || r.device}<dt>Visitor</dt><dd>{[r.browser, r.os, r.device].filter(Boolean).join(', ')}{r.is_bot ? ' (automated)' : ''}</dd>{/if}
+                  {#if r.country || r.as_org}<dt>Location</dt><dd>{[r.city, r.country ? countryName(r.country) : null].filter(Boolean).join(', ') || '-'}{r.as_org ? `, network ${r.as_org}` : ''}</dd>{/if}
                   <dt>Request ID</dt><dd class="mono">{r.request_id}</dd>
                 </dl>
               </td></tr>
@@ -136,6 +138,7 @@
 </div>
 
 <style>
+  .small-badge { margin-left: 6px; font-size: 11px; padding: 0 5px; }
   tr.click { cursor: pointer; }
   .pathcell { max-width: 0; width: 45%; }
   .path { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -32,6 +32,13 @@ type NginxOptions struct {
 	TLSProfile      *string `json:"tls_profile,omitempty"`  // server-wide: intermediate | modern
 	HideVersion     *bool   `json:"hide_version,omitempty"` // server-wide: do not reveal the nginx version
 
+	// Client addresses (server-wide). When ngmym sits behind a proxy or CDN,
+	// requests from these addresses carry the visitor's address in
+	// RealIPHeader, and nginx uses that one: for access lists, rate limits
+	// and analytics.
+	RealIPFrom   []string `json:"real_ip_from,omitempty"`   // addresses or CIDR ranges of the proxies
+	RealIPHeader *string  `json:"real_ip_header,omitempty"` // X-Forwarded-For (default), X-Real-IP, CF-Connecting-IP, True-Client-IP
+
 	// CacheEpoch is bumped to make every cached response of a host
 	// unreachable ("purge"). Not set by users directly.
 	CacheEpoch int `json:"cache_epoch,omitempty"`
@@ -66,6 +73,7 @@ func (o NginxOptions) Merge(defaults NginxOptions) NginxOptions {
 	out.RateLimitBurst = pick(o.RateLimitBurst, defaults.RateLimitBurst)
 	out.SecurityHeaders = pickB(o.SecurityHeaders, defaults.SecurityHeaders)
 	out.TLSProfile, out.HideVersion = defaults.TLSProfile, defaults.HideVersion
+	out.RealIPFrom, out.RealIPHeader = defaults.RealIPFrom, defaults.RealIPHeader
 	return out
 }
 

@@ -65,13 +65,14 @@ export interface NginxOptions {
   cache_skip_logged_in?: boolean | null; lb_method?: string | null; upstream_keepalive?: number | null;
   rate_limit_rps?: number | null; rate_limit_burst?: number | null; security_headers?: boolean | null;
   tls_profile?: string | null; hide_version?: boolean | null; cache_epoch?: number;
+  real_ip_from?: string[] | null; real_ip_header?: string | null;
 }
 
 // Drops the fields left empty in a form, so they are stored as "not set".
 export function cleanOptions(o: NginxOptions): NginxOptions {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(o)) {
-    if (v !== null && v !== undefined && v !== '' && k !== 'cache_epoch') out[k] = v;
+    if (v !== null && v !== undefined && v !== '' && k !== 'cache_epoch' && !(Array.isArray(v) && !v.length)) out[k] = v;
   }
   return out as NginxOptions;
 }
@@ -103,6 +104,7 @@ export interface LogFile { name: string; size: number; modified: number }
 
 export interface Summary {
   requests: number; bytes: number; errors_4xx: number; errors_5xx: number; error_rate: number; unique_clients: number;
+  page_views: number; visitors: number; bot_requests: number;
   p50_us: number | null; p95_us: number | null; p99_us: number | null;
 }
 export interface Series { metric: string; step_seconds: number; points: { t: number; v: number | null }[] }
@@ -116,13 +118,22 @@ export interface Latency {
   upstream: Record<'p50_us' | 'p90_us' | 'p95_us' | 'p99_us', number | null>;
   over_time: { t: number; p50_us: number | null; p90_us: number | null; p95_us: number | null; p99_us: number | null }[];
 }
-export interface TopRow { key: string | null; requests: number; bytes: number; p95_us: number | null }
+export interface TopRow { key: string | null; label?: string | null; requests: number; page_views?: number; visitors?: number; bytes: number; p95_us: number | null }
 export interface RequestRow {
   ts: string; host_id: number; host: string | null; client_ip: string | null; method: string | null; path: string | null;
   query: string | null; protocol: string | null; status: number; bytes_sent: number | null; request_time_us: number | null;
   upstream_time_us: number | null; upstream_status: number | null; upstream_addr: string | null; referer: string | null;
   user_agent: string | null; request_id: string;
+  browser?: string | null; os?: string | null; device?: string | null; country?: string | null; city?: string | null;
+  as_org?: string | null; is_bot?: boolean | null;
 }
+
+// Visitor analytics settings (admin, per server).
+export interface VisitorSettings {
+  geo_source: '' | 'dbip' | 'maxmind' | 'files'; geo_city: boolean; maxmind_account_id?: string; maxmind_license_key?: string;
+  location_file?: string; asn_file?: string; shorten_ips: boolean; has_maxmind_license_key?: boolean;
+}
+export interface GeoStatus { state: 'off' | 'downloading' | 'ready' | 'error'; location?: string; asn?: string; built?: string; checked?: string; error?: string }
 export interface IngestStats {
   ingest: { datagrams_received: number; dropped_recv: number; dropped_parse: number; parse_errors: number; truncated: number };
   writer: { rows_appended: number; rows_lost: number; rows_out_of_range: number; flush_errors: number; last_flush_ms: number; rows_per_second: number };

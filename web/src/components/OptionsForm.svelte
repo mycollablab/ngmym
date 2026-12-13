@@ -24,6 +24,19 @@
     if (host && typeof d === 'boolean') return `Server-wide value (${d ? 'on' : 'off'})`;
     return `${host ? 'Server-wide value' : 'nginx default'} (${nginxDefault ? 'on' : 'off'})`;
   }
+  // Trusted proxies: one address or range per line in the form, a list in the options.
+  const parse = (text: string) => text.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+  let proxies = $state('');
+  // Follow the options when they change from outside (loaded, saved).
+  $effect(() => {
+    const list = options.real_ip_from ?? [];
+    if (list.join('\n') !== parse(proxies).join('\n')) proxies = list.join('\n');
+  });
+  function setProxies(text: string) {
+    proxies = text;
+    const list = parse(text);
+    options.real_ip_from = list.length ? list : null;
+  }
   const limited = $derived((options.rate_limit_rps ?? (host ? defaults.rate_limit_rps : null) ?? 0) > 0);
 </script>
 
@@ -143,6 +156,29 @@
       {/if}
     </div>
   </section>
+
+  {#if !host}
+    <section>
+      <h3>Visitor addresses</h3>
+      <div class="form-grid">
+        <label class="field">Trusted proxies
+          <textarea rows="3" value={proxies} oninput={(e) => setProxies(e.currentTarget.value)} placeholder="One address or range per line, such as 173.245.48.0/20" {disabled}></textarea>
+          <small>When ngmym is behind a CDN or load balancer, requests come from its addresses. Listed here, nginx takes the
+            visitor's own address from the header below instead: for access lists, rate limits and analytics.
+            List only proxies you run or pay for: anyone else could make up the address they appear to come from.</small>
+        </label>
+        <label class="field">Header with the visitor's address
+          <select bind:value={options.real_ip_header} disabled={disabled || !options.real_ip_from?.length}>
+            <option value={null}>X-Forwarded-For</option>
+            <option value="X-Real-IP">X-Real-IP</option>
+            <option value="CF-Connecting-IP">CF-Connecting-IP (Cloudflare)</option>
+            <option value="True-Client-IP">True-Client-IP (Akamai, Cloudflare Enterprise)</option>
+          </select>
+          <small>Which header the proxies set. For X-Forwarded-For, nginx skips trusted addresses from the right and takes the first one that is not.</small>
+        </label>
+      </div>
+    </section>
+  {/if}
 </div>
 
 <style>

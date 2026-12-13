@@ -47,3 +47,16 @@ func (w *Writer) TrimPartition(context.Context, time.Time, time.Time, time.Time)
 	return ErrNotBuilt
 }
 func (w *Writer) Checkpoint(context.Context) error { return ErrNotBuilt }
+func (w *Writer) Exec(context.Context, func(context.Context, func(string, ...any) error) error) error {
+	return ErrNotBuilt
+}
+
+type Backfill struct {
+	W    *Writer
+	DB   *DB
+	E    Enrichment
+	Log  *slog.Logger
+	Kick <-chan struct{}
+}
+
+func (b *Backfill) Run(context.Context) error { return nil }

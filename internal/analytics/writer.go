@@ -68,6 +68,10 @@ func NewWriter(ctx context.Context, db *DB, rows <-chan Row, opt WriterOptions, 
 		conn.Close()
 		return nil, err
 	}
+	if err := w.upgradePartitions(ctx, db); err != nil {
+		conn.Close()
+		return nil, err
+	}
 	today := dayOf(opt.Now())
 	for _, d := range []time.Time{today, today.Add(24 * time.Hour)} {
 		if err := w.ensurePartition(ctx, d); err != nil {
@@ -289,7 +293,27 @@ func appendRow(a *duckdb.Appender, r *Row) error {
 		ut, us,
 		opt(r.UpstreamAddr), opt(r.CacheStatus), opt(r.TLSProtocol), opt(r.Referer), opt(r.UserAgent),
 		r.RequestID,
+		opt(r.Browser), opt(r.BrowserVersion), opt(r.OS), opt(r.Device),
+		flag(r.IsBot, r.Enriched&EnrichedBasic != 0), flag(r.PageView, r.Enriched&EnrichedBasic != 0), nonZero(r.Visitor),
+		opt(r.RefDomain), opt(r.Source), opt(r.UTMSource), opt(r.UTMMedium), opt(r.UTMCampaign), opt(r.Lang),
+		opt(r.Country), opt(r.Region), opt(r.City), nonZero(r.ASN), opt(r.ASOrg),
+		flag(r.Datacenter, r.Enriched&EnrichedGeo != 0 && r.ASN != 0), r.Enriched,
 	)
+}
+
+// flag stores b, or NULL when it was not worked out.
+func flag(b, known bool) driver.Value {
+	if !known {
+		return nil
+	}
+	return b
+}
+
+func nonZero[T uint32 | uint64](n T) driver.Value {
+	if n == 0 {
+		return nil
+	}
+	return n
 }
 
 func opt(s string) driver.Value {
@@ -322,6 +346,39 @@ func (w *Writer) loadCatalog(ctx context.Context, db *DB) error {
 	}
 	w.publish(parts)
 	return rows.Err()
+}
+
+// upgradePartitions adds the enrichment columns to partitions created by an
+// older version. Their rows are filled in by the Backfill.
+func (w *Writer) upgradePartitions(ctx context.Context, db *DB) error {
+	rows, err := db.Read().QueryContext(ctx, `SELECT t.table_name FROM information_schema.tables t
+		WHERE t.table_schema = 'main' AND t.table_name LIKE 'access\_%' ESCAPE '\'
+		AND NOT EXISTS (SELECT 1 FROM information_schema.columns c
+			WHERE c.table_schema = 'main' AND c.table_name = t.table_name AND c.column_name = 'ev')`)
+	if err != nil {
+		return fmt.Errorf("find old partitions: %w", err)
+	}
+	var old []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			return err
+		}
+		old = append(old, name)
+	}
+	rows.Close()
+	for _, t := range old {
+		for _, c := range enrichColumns {
+			if err := w.exec(ctx, "ALTER TABLE "+t+" ADD COLUMN IF NOT EXISTS "+c.name+" "+c.typ); err != nil {
+				return fmt.Errorf("add column %s to %s: %w", c.name, t, err)
+			}
+		}
+	}
+	if len(old) > 0 {
+		w.log.Info("added the visitor analytics columns to older partitions", "partitions", len(old))
+	}
+	return nil
 }
 
 func (w *Writer) publish(parts []Partition) {
@@ -401,6 +458,21 @@ func (w *Writer) TrimPartition(ctx context.Context, day, from, to time.Time) err
 // defer it; the caller simply tries again next cycle.
 func (w *Writer) Checkpoint(ctx context.Context) error {
 	return w.do(ctx, func(ctx context.Context) error { return w.exec(ctx, "CHECKPOINT") })
+}
+
+// Exec runs fn on the Writer's connection, between two flushes. fn gets an
+// exec function for statements with positional (?) parameters. Callers keep
+// each call short: rows wait in the queue meanwhile.
+func (w *Writer) Exec(ctx context.Context, fn func(ctx context.Context, exec func(q string, args ...any) error) error) error {
+	return w.do(ctx, func(ctx context.Context) error {
+		return fn(ctx, func(q string, args ...any) error {
+			nv := make([]driver.NamedValue, len(args))
+			for i, a := range args {
+				nv[i] = driver.NamedValue{Ordinal: i + 1, Value: a}
+			}
+			return w.exec(ctx, q, nv...)
+		})
+	})
 }
 
 // Stopped is closed when Run has returned.

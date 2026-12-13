@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mycollablab/ngmym/internal/auth"
+	"github.com/mycollablab/ngmym/internal/enrich"
 	"github.com/mycollablab/ngmym/internal/store"
 	"github.com/mycollablab/ngmym/internal/validate"
 )
@@ -84,12 +85,20 @@ func (s *server) registerAuth() {
 	}))
 
 	s.mux.Handle("GET /api/v1/settings", s.guard(levelAuth, func(w http.ResponseWriter, r *http.Request, _ *identity) {
-		writeJSON(w, http.StatusOK, map[string]any{
+		out := map[string]any{
 			"analytics_retention_hours": int(s.Retention() / time.Hour),
 			// Whether this server records analytics at all, and if not, why.
 			"analytics_enabled":    s.AnalyticsOff == "",
 			"analytics_off_reason": s.AnalyticsOff,
-		})
+			// Where visitor locations come from: "" when they are not looked up.
+			"geo_source": "",
+		}
+		if s.Visitors != nil {
+			if v, err := s.Visitors.Settings(r.Context()); err == nil && s.Visitors.Status().State == "ready" {
+				out["geo_source"] = v.GeoSource
+			}
+		}
+		writeJSON(w, http.StatusOK, out)
 	}))
 	s.mux.Handle("PUT /api/v1/settings", s.guard(levelAdmin, func(w http.ResponseWriter, r *http.Request, id *identity) {
 		var in struct {
@@ -108,6 +117,58 @@ func (s *server) registerAuth() {
 		}
 		s.Store.Audit(r.Context(), id.User.ID, "update", "settings", 0, in)
 		writeJSON(w, http.StatusOK, map[string]any{"analytics_retention_hours": in.RetentionHours})
+	}))
+}
+
+// visitorSettings serves the visitor analytics settings: the IP database
+// and shortening of stored addresses. They belong to this server.
+func (s *server) registerVisitorSettings() {
+	unavailable := func(w http.ResponseWriter) bool {
+		if s.Visitors == nil {
+			writeError(w, http.StatusNotFound, "analytics are off on this server")
+			return true
+		}
+		return false
+	}
+	s.mux.Handle("GET /api/v1/settings/visitors", s.guard(levelAdmin, func(w http.ResponseWriter, r *http.Request, _ *identity) {
+		if unavailable(w) {
+			return
+		}
+		set, err := s.Visitors.Settings(r.Context())
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"settings": set, "geo": s.Visitors.Status()})
+	}))
+	s.mux.Handle("PUT /api/v1/settings/visitors", s.guard(levelAdmin, func(w http.ResponseWriter, r *http.Request, id *identity) {
+		if unavailable(w) {
+			return
+		}
+		var in enrich.Settings
+		if !decode(w, r, &in) {
+			return
+		}
+		set, err := s.Visitors.Update(r.Context(), in)
+		if errors.Is(err, enrich.ErrInvalid) {
+			writeError(w, http.StatusBadRequest, strings.TrimPrefix(err.Error(), enrich.ErrInvalid.Error()+": "))
+			return
+		}
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		logged := in
+		logged.LicenseKey = "" // never into the audit log
+		s.Store.Audit(r.Context(), id.User.ID, "update", "visitor_settings", 0, logged)
+		writeJSON(w, http.StatusOK, map[string]any{"settings": set, "geo": s.Visitors.Status()})
+	}))
+	s.mux.Handle("POST /api/v1/settings/visitors/update", s.guard(levelAdmin, func(w http.ResponseWriter, r *http.Request, _ *identity) {
+		if unavailable(w) {
+			return
+		}
+		s.Visitors.UpdateNow()
+		w.WriteHeader(http.StatusAccepted)
 	}))
 }
 

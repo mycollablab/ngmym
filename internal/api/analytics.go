@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -43,7 +44,21 @@ func (a *analyticsAPI) register(mux *http.ServeMux) {
 		if err != nil {
 			return nil, err
 		}
-		return q.Top(ctx, f, v.Get("dim"), limit)
+		by := v.Get("order")
+		if by == "" {
+			by = "requests"
+		}
+		return q.TopBy(ctx, f, v.Get("dim"), by, limit)
+	})
+	a.handle(mux, "visits", func(ctx context.Context, f analytics.Filter, _ url.Values) (any, error) {
+		return q.Visits(ctx, f)
+	})
+	a.handle(mux, "visit-top", func(ctx context.Context, f analytics.Filter, v url.Values) (any, error) {
+		limit, err := intParam(v, "limit", 20, 1, 100)
+		if err != nil {
+			return nil, err
+		}
+		return q.VisitTop(ctx, f, v.Get("by"), limit)
 	})
 	a.handle(mux, "requests", a.requests)
 	// How each host's most recent requests went: what the live indicator on
@@ -178,6 +193,34 @@ func parseFilter(v url.Values, now time.Time, retention time.Duration) (analytic
 	f.PathPrefix = v.Get("path_prefix")
 	if len(f.Method) > 32 || len(f.PathPrefix) > 2048 {
 		return f, fmt.Errorf("%w: filter too long", analytics.ErrBadParam)
+	}
+	switch f.Traffic = v.Get("traffic"); f.Traffic {
+	case "", "all":
+		f.Traffic = ""
+	case "humans", "bots":
+	default:
+		return f, fmt.Errorf("%w: traffic must be all, humans or bots", analytics.ErrBadParam)
+	}
+	if s := v.Get("page_views"); s != "" {
+		b, err := strconv.ParseBool(s)
+		if err != nil {
+			return f, fmt.Errorf("%w: page_views", analytics.ErrBadParam)
+		}
+		f.PageViews = b
+	}
+	// Sorted, so the same question always builds the same SQL.
+	cols := make([]string, 0, len(analytics.MatchColumns))
+	for c := range analytics.MatchColumns {
+		cols = append(cols, c)
+	}
+	slices.Sort(cols)
+	for _, c := range cols {
+		if val := v.Get(c); val != "" {
+			if len(val) > 256 {
+				return f, fmt.Errorf("%w: %s too long", analytics.ErrBadParam, c)
+			}
+			f.Match = append(f.Match, analytics.Match{Column: c, Value: val})
+		}
 	}
 	return f, nil
 }

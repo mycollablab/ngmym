@@ -83,6 +83,13 @@ func parse(p *fastjson.Parser, line []byte, r *analytics.Row) error {
 	r.Referer = dash(str(v.GetStringBytes("ref"), maxReferer))
 	r.UserAgent = dash(str(v.GetStringBytes("ua"), maxUserAgent))
 	r.RequestID = str(v.GetStringBytes("rid"), maxShort)
+	// Headers logged for the visitor analytics (package enrich). Lines from
+	// before they were added to the log format simply lack them.
+	r.FetchDest = dash(intern(v.GetStringBytes("sfd")))
+	r.ContentType = dash(str(v.GetStringBytes("ct"), 100))
+	r.CHMobile = dash(intern(v.GetStringBytes("chm")))
+	r.CHPlatform = dash(str(v.GetStringBytes("chp"), 40))
+	r.AcceptLanguage = dash(str(v.GetStringBytes("al"), 100))
 	return nil
 }
 
@@ -206,6 +213,20 @@ func intern(b []byte) string {
 		return "BYPASS"
 	case "EXPIRED":
 		return "EXPIRED"
+	case "document":
+		return "document"
+	case "image":
+		return "image"
+	case "script":
+		return "script"
+	case "style":
+		return "style"
+	case "empty":
+		return "empty"
+	case "?0":
+		return "?0"
+	case "?1":
+		return "?1"
 	}
 	return str(b, 32)
 }

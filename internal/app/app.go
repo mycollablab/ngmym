@@ -28,6 +28,7 @@ import (
 	"github.com/mycollablab/ngmym/internal/auth"
 	"github.com/mycollablab/ngmym/internal/cluster"
 	"github.com/mycollablab/ngmym/internal/config"
+	"github.com/mycollablab/ngmym/internal/enrich"
 	"github.com/mycollablab/ngmym/internal/ingest"
 	"github.com/mycollablab/ngmym/internal/nginx"
 	"github.com/mycollablab/ngmym/internal/secrets"
@@ -80,7 +81,18 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 	// Analytics can be off: by choice, or because this CPU cannot run the
 	// analytics database. ngmym then manages nginx and nothing else.
 	off := AnalyticsOff(cfg)
+
+	// The master key encrypts stored secrets. In a cluster the nodes share
+	// one, which is why a joining node replaces its own.
+	keyPath := filepath.Join(cfg.DataDir, "master.key")
+	box, err := secrets.Load(keyPath)
+	if err != nil {
+		return err
+	}
+
 	stopIngest := func() {}
+	var visitors *enrich.Service
+	var analyticsDB *analytics.DB
 	var querier *analytics.Querier
 	var writer *analytics.Writer
 	writerStats := func() analytics.WriterStats { return analytics.WriterStats{} }
@@ -99,7 +111,11 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 		}
 		defer db.Close()
 
+		analyticsDB = db
+		// Browser, device, source, location: worked out as lines arrive.
+		visitors = enrich.NewService(cfg.DataDir, st, box, log)
 		pipeline, err := ingest.Listen(ingest.Options{
+			Enrich:       visitors.Enricher.Worker,
 			SocketPath:   cfg.AccessSocket(),
 			SocketGroup:  cfg.SocketGroup,
 			RcvBuf:       cfg.Ingest.RcvBuf,
@@ -141,14 +157,6 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 
 	g, gctx := errgroup.WithContext(ctx)
 
-	// The master key encrypts stored secrets. In a cluster the nodes share
-	// one, which is why a joining node replaces its own.
-	keyPath := filepath.Join(cfg.DataDir, "master.key")
-	box, err := secrets.Load(keyPath)
-	if err != nil {
-		stopIngest()
-		return err
-	}
 	certsDir := ""
 	if !cfg.Nginx.Disable {
 		certsDir = cfg.Nginx.ConfDir
@@ -210,6 +218,7 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 			ReservedPorts:  ReservedPorts(cfg),
 			Querier:        querier,
 			AnalyticsOff:   off,
+			Visitors:       visitors,
 			WriterStats:    writerStats,
 			IngestStats:    ingestStats,
 			Retention:      retention,
@@ -224,6 +233,10 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 	if writer != nil {
 		g.Go(func() error {
 			return (&analytics.Retention{W: writer, Window: retention, Log: log}).Run(gctx)
+		})
+		g.Go(func() error { return visitors.Updater.Run(gctx) })
+		g.Go(func() error {
+			return (&analytics.Backfill{W: writer, DB: analyticsDB, E: visitors.Enricher, Log: log, Kick: visitors.BackfillKick()}).Run(gctx)
 		})
 	}
 	g.Go(func() error { // expired sessions
