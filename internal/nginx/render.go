@@ -516,12 +516,18 @@ func Render(p Params, cfg store.Config) (Files, error) {
 		return nil, err
 	}
 
+	realIPHeader := "X-Forwarded-For"
+	if h := cfg.Defaults.RealIPHeader; h != nil {
+		realIPHeader = *h
+	}
 	if err := exec("http.conf", "http.conf.tmpl", struct {
 		Params
-		Live        string
-		Caching     bool
-		HideVersion bool
-	}{p, p.Live(), caching, tlsData{}.global(cfg.Defaults).HideVersion}); err != nil {
+		Live         string
+		Caching      bool
+		HideVersion  bool
+		RealIPFrom   []string
+		RealIPHeader string
+	}{p, p.Live(), caching, tlsData{}.global(cfg.Defaults).HideVersion, cfg.Defaults.RealIPFrom, realIPHeader}); err != nil {
 		return nil, err
 	}
 	return files, nil

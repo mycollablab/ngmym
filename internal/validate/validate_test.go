@@ -348,3 +348,30 @@ func TestReviewRound2(t *testing.T) {
 		t.Error("a host whose only upstream is a backup was accepted")
 	}
 }
+
+func TestTrustedProxies(t *testing.T) {
+	str := func(s string) *string { return &s }
+	o := store.NginxOptions{RealIPFrom: []string{" 173.245.48.0/20 ", "10.1.2.3", "2400:cb00::/32", "10.1.2.3", "192.168.1.7/24", ""},
+		RealIPHeader: str("CF-Connecting-IP")}
+	if err := NginxOptions(&o, false); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"173.245.48.0/20", "10.1.2.3", "2400:cb00::/32", "192.168.1.0/24"}
+	if strings.Join(o.RealIPFrom, " ") != strings.Join(want, " ") {
+		t.Fatalf("got %v, want %v", o.RealIPFrom, want)
+	}
+	for _, bad := range []store.NginxOptions{
+		{RealIPFrom: []string{"0.0.0.0/0"}},
+		{RealIPFrom: []string{"::/0"}},
+		{RealIPFrom: []string{"10.0.0.1; deny all"}},
+		{RealIPFrom: []string{"10.0.0.1"}, RealIPHeader: str("X-Evil")},
+	} {
+		if err := NginxOptions(&bad, false); err == nil {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
+	host := store.NginxOptions{RealIPFrom: []string{"10.0.0.1"}}
+	if err := NginxOptions(&host, true); err == nil {
+		t.Error("trusted proxies accepted per host")
+	}
+}

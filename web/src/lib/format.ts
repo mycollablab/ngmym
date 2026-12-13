@@ -68,3 +68,15 @@ export function covers(certDomains: string[], domain: string): boolean {
 export function uncovered(certDomains: string[], domains: string[]): string[] {
   return domains.filter((d) => !covers(certDomains, d));
 }
+
+// The country's name in the browser's language, from its ISO code.
+let regionNames: Intl.DisplayNames | null = null;
+export function countryName(code: string | null | undefined): string {
+  if (!code) return '(unknown)';
+  try {
+    regionNames ??= new Intl.DisplayNames(undefined, { type: 'region' });
+    return regionNames.of(code.toUpperCase()) ?? code;
+  } catch {
+    return code;
+  }
+}

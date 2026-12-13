@@ -28,3 +28,16 @@ type WriterStats struct {
 }
 
 var ErrWriterStopped = errors.New("analytics writer has stopped")
+
+// Enrichment is what the Backfill needs from package enrich: the same
+// functions the ingest workers use, so stored rows end up as if they had
+// been read by the current version.
+type Enrichment interface {
+	Agent(ua string) (browser, version, os, device string, bot bool)
+	RefDomain(ref string) (domain, kind string)
+	// Place looks ip up; ok is false without a database or for an unknown address.
+	Place(ip string) (country, region, city string, asn uint32, asOrg string, datacenter, ok bool)
+	GeoReady() bool
+	ShortenIPs() bool
+	ShortenIP(ip string) string
+}

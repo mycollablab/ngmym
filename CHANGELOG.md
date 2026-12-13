@@ -5,7 +5,23 @@ binaries are attached to each release.
 
 ## Unreleased
 
-Nothing yet.
+- Visitor analytics, from the access log and without cookies: visitors and
+  page views, browsers, operating systems, devices, traffic sources,
+  referring sites, campaigns, languages and bots. A "People / Bots" switch
+  filters the whole dashboard, and clicking a country, browser or source
+  filters by it. Requests already stored are filled in after the upgrade.
+- Visitor locations (country, region, city, network) from an IP database
+  kept on the server: DB-IP Lite (free, downloaded monthly), MaxMind
+  GeoLite2 (free account), or your own `.mmdb` files. Off until chosen in
+  Settings, Visitor analytics.
+- Settings can shorten stored visitor addresses (to a /24, or /48 for IPv6),
+  for stored requests too.
+- nginx options: trusted proxies. Behind a CDN or load balancer, nginx takes
+  the visitor's address from a header (X-Forwarded-For, X-Real-IP,
+  CF-Connecting-IP or True-Client-IP) for analytics, access lists and rate
+  limits.
+- The request log shows each request's browser, device, location and
+  whether it came from a bot.
 
 ## v0.1.4
 

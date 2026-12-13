@@ -42,7 +42,29 @@ input Filter {
   method: String
   "Only paths that start with this."
   pathPrefix: String
+  "People, bots, or both (the default)."
+  traffic: Traffic
+  "Only requests that loaded a page (an HTML document), not images, scripts or API calls."
+  pageViews: Boolean
+  "Only requests whose visitor field equals this (the keys of the matching top list)."
+  browser: String
+  os: String
+  device: String
+  "ISO 3166-1 alpha-2 code, such as DE."
+  country: String
+  asn: Int
+  refDomain: String
+  source: String
+  utmSource: String
+  utmMedium: String
+  utmCampaign: String
+  lang: String
 }
+
+"HUMANS: neither a bot by its User-Agent nor from a hosting or cloud network. BOTS: the rest."
+enum Traffic { ALL HUMANS BOTS }
+
+enum TopOrder { REQUESTS PAGE_VIEWS VISITORS }
 
 enum Metric {
   REQUESTS
@@ -51,10 +73,16 @@ enum Metric {
   P95
   "responses with a 5xx status"
   ERRORS
+  PAGE_VIEWS
+  "approximate distinct visitors per bucket"
+  VISITORS
 }
 
-"HOST is the host name a request asked for; PROXY_HOST is the id of the proxy host that handled it (0 for redirection and 404 hosts)."
-enum Dimension { PATH HOST CLIENT_IP USER_AGENT REFERER UPSTREAM_ADDR PROXY_HOST }
+"HOST is the host name a request asked for; PROXY_HOST is the id of the proxy host that handled it (0 for redirection and 404 hosts). The visitor dimensions are worked out from the User-Agent (BROWSER, BROWSER_VERSION, OS, DEVICE), the referrer (REF_DOMAIN, SOURCE: direct, internal, search, social, email or website), the query string (UTM_*), Accept-Language (LANG) and, with an IP database, the client address (COUNTRY, REGION, CITY, ASN; the row's label names the network)."
+enum Dimension {
+  PATH HOST CLIENT_IP USER_AGENT REFERER UPSTREAM_ADDR PROXY_HOST
+  BROWSER BROWSER_VERSION OS DEVICE COUNTRY REGION CITY ASN REF_DOMAIN SOURCE UTM_SOURCE UTM_MEDIUM UTM_CAMPAIGN LANG
+}
 
 type Summary {
   requests: BigInt!
@@ -65,6 +93,12 @@ type Summary {
   errorRate: Float!
   "approximate number of distinct client addresses"
   uniqueClients: BigInt!
+  "requests that loaded a page"
+  pageViews: BigInt!
+  "approximate number of distinct visitors; a visitor's id changes every day, so over several days this counts visitor-days"
+  visitors: BigInt!
+  "requests from bots or hosting networks"
+  botRequests: BigInt!
   "response time percentiles in microseconds; null when there were no requests"
   p50Us: Float
   p95Us: Float
@@ -103,7 +137,7 @@ type Latency {
   overTime: [LatencyBucket!]!
 }
 
-type TopRow { key: String requests: BigInt! bytes: BigInt! p95Us: Float }
+type TopRow { key: String label: String requests: BigInt! pageViews: BigInt! visitors: BigInt! bytes: BigInt! p95Us: Float }
 
 type Request {
   "RFC 3339 with microseconds"
@@ -124,6 +158,13 @@ type Request {
   referer: String
   userAgent: String
   requestId: String!
+  browser: String
+  os: String
+  device: String
+  isBot: Boolean
+  country: String
+  city: String
+  asOrg: String
 }
 
 type RequestPage {
@@ -155,7 +196,7 @@ type Query {
   timeseries(filter: Filter, metric: Metric = REQUESTS): Series!
   status(filter: Filter): StatusBreakdown!
   latency(filter: Filter): Latency!
-  top(filter: Filter, dimension: Dimension!, limit: Int = 20): [TopRow!]!
+  top(filter: Filter, dimension: Dimension!, limit: Int = 20, orderBy: TopOrder = REQUESTS): [TopRow!]!
   "Raw requests, newest first."
   requests(filter: Filter, limit: Int = 100, before: String): RequestPage!
   ingest: IngestStats!
@@ -193,16 +234,23 @@ func (b BigInt) MarshalJSON() ([]byte, error) { return strconv.AppendInt(nil, in
 // ---- result types; field names match the schema ----
 
 type gqlFilter struct {
-	From        *string
-	To          *string
-	HostID      *int32
-	StatusClass *int32
-	Method      *string
-	PathPrefix  *string
+	From                                                 *string
+	To                                                   *string
+	HostID                                               *int32
+	StatusClass                                          *int32
+	Method                                               *string
+	PathPrefix                                           *string
+	Traffic                                              *string
+	PageViews                                            *bool
+	Browser, Os, Device, Country                         *string
+	Asn                                                  *int32
+	RefDomain, Source, UtmSource, UtmMedium, UtmCampaign *string
+	Lang                                                 *string
 }
 
 type gqlSummary struct {
 	Requests, Bytes, Errors4xx, Errors5xx, UniqueClients BigInt
+	PageViews, Visitors, BotRequests                     BigInt
 	ErrorRate                                            float64
 	P50Us, P95Us, P99Us                                  *float64
 }
@@ -246,9 +294,9 @@ type gqlLatency struct {
 }
 
 type gqlTopRow struct {
-	Key             *string
-	Requests, Bytes BigInt
-	P95Us           *float64
+	Key, Label                           *string
+	Requests, PageViews, Visitors, Bytes BigInt
+	P95Us                                *float64
 }
 
 type gqlRequest struct {
@@ -260,6 +308,8 @@ type gqlRequest struct {
 	UpstreamStatus                                *int32
 	UpstreamAddr, Referer, UserAgent              *string
 	RequestID                                     string
+	Browser, Os, Device, Country, City, AsOrg     *string
+	IsBot                                         *bool
 }
 
 type gqlRequestPage struct {
@@ -326,6 +376,25 @@ func gqlRun[T any](r *gqlRoot, ctx context.Context, name string, f *gqlFilter, e
 		if f.StatusClass != nil {
 			v.Set("status_class", strconv.Itoa(int(*f.StatusClass)))
 		}
+		if f.Traffic != nil {
+			v.Set("traffic", strings.ToLower(*f.Traffic))
+		}
+		if f.PageViews != nil {
+			v.Set("page_views", strconv.FormatBool(*f.PageViews))
+		}
+		set("browser", f.Browser)
+		set("os", f.Os)
+		set("device", f.Device)
+		set("country", f.Country)
+		set("ref_domain", f.RefDomain)
+		set("source", f.Source)
+		set("utm_source", f.UtmSource)
+		set("utm_medium", f.UtmMedium)
+		set("utm_campaign", f.UtmCampaign)
+		set("lang", f.Lang)
+		if f.Asn != nil {
+			v.Set("asn", strconv.Itoa(int(*f.Asn)))
+		}
 	}
 	now := r.s.Now()
 	extraKey, _ := json.Marshal(extra)
@@ -390,7 +459,7 @@ func (r *gqlRoot) Summary(ctx context.Context, args struct{ Filter *gqlFilter })
 	return gqlRun(r, ctx, "summary", args.Filter, nil, func(f analytics.Filter) (gqlSummary, error) {
 		s, err := r.s.Querier.Summary(ctx, f)
 		return gqlSummary{Requests: big(s.Requests), Bytes: big(s.Bytes), Errors4xx: big(s.Errors4xx), Errors5xx: big(s.Errors5xx),
-			UniqueClients: big(s.UniqueClients), ErrorRate: s.ErrorRate, P50Us: s.P50US, P95Us: s.P95US, P99Us: s.P99US}, err
+			UniqueClients: big(s.UniqueClients), PageViews: big(s.PageViews), Visitors: big(s.Visitors), BotRequests: big(s.BotRequests), ErrorRate: s.ErrorRate, P50Us: s.P50US, P95Us: s.P95US, P99Us: s.P99US}, err
 	})
 }
 
@@ -438,15 +507,17 @@ func (r *gqlRoot) Top(ctx context.Context, args struct {
 	Filter    *gqlFilter
 	Dimension string
 	Limit     int32
+	OrderBy   string
 }) ([]gqlTopRow, error) {
 	if args.Limit < 1 || args.Limit > 100 {
 		return nil, errors.New("limit must be between 1 and 100")
 	}
-	return gqlRun(r, ctx, "top", args.Filter, []any{args.Dimension, args.Limit}, func(f analytics.Filter) ([]gqlTopRow, error) {
-		rows, err := r.s.Querier.Top(ctx, f, strings.ToLower(args.Dimension), int(args.Limit))
+	return gqlRun(r, ctx, "top", args.Filter, []any{args.Dimension, args.Limit, args.OrderBy}, func(f analytics.Filter) ([]gqlTopRow, error) {
+		rows, err := r.s.Querier.TopBy(ctx, f, strings.ToLower(args.Dimension), strings.ToLower(args.OrderBy), int(args.Limit))
 		out := make([]gqlTopRow, len(rows))
 		for i, t := range rows {
-			out[i] = gqlTopRow{t.Key, big(t.Requests), big(t.Bytes), t.P95US}
+			out[i] = gqlTopRow{Key: t.Key, Label: t.Label, Requests: big(t.Requests), PageViews: big(t.PageViews),
+				Visitors: big(t.Visitors), Bytes: big(t.Bytes), P95Us: t.P95US}
 		}
 		return out, err
 	})
@@ -481,7 +552,8 @@ func (r *gqlRoot) Requests(ctx context.Context, args struct {
 			page.Rows[i] = gqlRequest{Ts: x.TS.UTC().Format("2006-01-02T15:04:05.000000Z"), HostID: int32(x.HostID), Host: x.Host, ClientIP: x.ClientIP,
 				Method: x.Method, Path: x.Path, Query: x.Query, Protocol: x.Protocol, Status: int32(x.Status), BytesSent: bigPtr(x.BytesSent),
 				RequestTimeUs: bigPtr(x.RequestTimeUS), UpstreamTimeUs: bigPtr(x.UpstreamTimeUS), UpstreamStatus: us,
-				UpstreamAddr: x.UpstreamAddr, Referer: x.Referer, UserAgent: x.UserAgent, RequestID: x.RequestID}
+				UpstreamAddr: x.UpstreamAddr, Referer: x.Referer, UserAgent: x.UserAgent, RequestID: x.RequestID,
+				Browser: x.Browser, Os: x.OS, Device: x.Device, Country: x.Country, City: x.City, AsOrg: x.ASOrg, IsBot: x.IsBot}
 		}
 		if len(rows) == int(args.Limit) && len(rows) > 0 {
 			last := rows[len(rows)-1]

@@ -1,8 +1,8 @@
 <script lang="ts">
   import { get, gql, gqlNodes, errorText, timeRanges, retentionHours, type NodeReport, type Summary, type Series, type StatusBreakdown, type Latency, type TopRow, type HostRef, type IngestStats } from '../lib/api';
-  import { num, short, bytes, micros, percent } from '../lib/format';
+  import { num, short, bytes, micros, percent, countryName } from '../lib/format';
   import Chart from '../components/Chart.svelte';
-  import { route, cluster, nodesParam } from '../lib/state.svelte';
+  import { route, cluster, nodesParam, auth } from '../lib/state.svelte';
   import NodePicker from '../components/NodePicker.svelte';
 
   let ranges = $state(timeRanges(72));
@@ -14,7 +14,34 @@
     { key: 'user_agent', label: 'User agents' },
     { key: 'referer', label: 'Referers' },
     { key: 'upstream_addr', label: 'Upstreams' },
+    { key: 'browser', label: 'Browsers' },
+    { key: 'browser_version', label: 'Browser versions' },
+    { key: 'os', label: 'Operating systems' },
+    { key: 'device', label: 'Devices' },
+    { key: 'country', label: 'Countries' },
+    { key: 'region', label: 'Regions' },
+    { key: 'city', label: 'Cities' },
+    { key: 'asn', label: 'Networks' },
+    { key: 'source', label: 'Traffic sources' },
+    { key: 'ref_domain', label: 'Referring sites' },
+    { key: 'utm_source', label: 'Campaign sources' },
+    { key: 'utm_campaign', label: 'Campaigns' },
+    { key: 'lang', label: 'Languages' },
   ];
+
+  // Visitor fields a click on a row filters by: column -> GraphQL filter field.
+  const matchFields: Record<string, string> = {
+    browser: 'browser', os: 'os', device: 'device', country: 'country', asn: 'asn', ref_domain: 'refDomain',
+    source: 'source', utm_source: 'utmSource', utm_campaign: 'utmCampaign', lang: 'lang',
+  };
+  const matchLabels: Record<string, string> = {
+    browser: 'browser', os: 'system', device: 'device', country: 'country', asn: 'network', ref_domain: 'from',
+    source: 'source', utm_source: 'campaign source', utm_campaign: 'campaign', lang: 'language',
+  };
+  let who = $state<'' | 'humans' | 'bots'>('');
+  let matches = $state<Record<string, string>>({});
+  let geoSource = $state('');
+  get<{ geo_source?: string }>('/api/v1/settings').then((s) => (geoSource = s.geo_source ?? '')).catch(() => {});
 
   // Filters live in one row above everything they affect.
   let range = $state('-1h');
@@ -44,8 +71,14 @@
     if (hostId) f.hostId = hostId;
     if (statusClass) f.statusClass = Number(statusClass);
     if (pathPrefix) f.pathPrefix = pathPrefix;
+    if (who) f.traffic = who.toUpperCase();
+    for (const [col, v] of Object.entries(matches)) f[matchFields[col]] = col === 'asn' ? Number(v) : v;
     return f;
   });
+
+  // The visitor panels count page views, by people unless bots were picked.
+  const visitorFilter = $derived({ ...filter, pageViews: true, traffic: who ? who.toUpperCase() : 'HUMANS' });
+  const botFilter = $derived({ ...filter, traffic: 'BOTS' });
 
   // The share of each proxy host is always of all hosts, also while one is
   // selected: the filter without its host.
@@ -56,24 +89,24 @@
 
   // Every panel in one request.
   const DASHBOARD = `query Dashboard($f: Filter, $all: Filter, $dim: Dimension!) {
-    summary(filter: $f) { requests bytes errors4xx errors5xx errorRate uniqueClients p50Us p95Us p99Us }
+    summary(filter: $f) { requests bytes errors4xx errors5xx errorRate uniqueClients pageViews visitors botRequests p50Us p95Us p99Us }
     requests: timeseries(filter: $f, metric: REQUESTS) { stepSeconds points { t v } }
     errors: timeseries(filter: $f, metric: ERRORS) { stepSeconds points { t v } }
     status(filter: $f) { stepSeconds byStatus { status count } overTime { t c1xx c2xx c3xx c4xx c5xx } }
     latency(filter: $f) { stepSeconds total { p50Us p90Us p95Us p99Us } upstream { p50Us p90Us p95Us p99Us } overTime { t p50Us p90Us p95Us p99Us } }
-    top(filter: $f, dimension: $dim, limit: 10) { key requests bytes p95Us }
+    top(filter: $f, dimension: $dim, limit: 10) { key label requests pageViews visitors bytes p95Us }
     byHost: top(filter: $all, dimension: PROXY_HOST, limit: 100) { key requests bytes p95Us }
     ingest { datagramsReceived droppedReceive droppedParse parseErrors truncated rowsAppended rowsLost rowsOutOfRange flushErrors lastFlushMs rowsPerSecond }
   }`;
 
   type Q = { p50Us: number | null; p90Us: number | null; p95Us: number | null; p99Us: number | null };
   interface DashboardData {
-    summary: { requests: number; bytes: number; errors4xx: number; errors5xx: number; errorRate: number; uniqueClients: number; p50Us: number | null; p95Us: number | null; p99Us: number | null };
+    summary: { requests: number; bytes: number; errors4xx: number; errors5xx: number; errorRate: number; uniqueClients: number; pageViews: number; visitors: number; botRequests: number; p50Us: number | null; p95Us: number | null; p99Us: number | null };
     requests: { stepSeconds: number; points: { t: number; v: number | null }[] };
     errors: { stepSeconds: number; points: { t: number; v: number | null }[] };
     status: { stepSeconds: number; byStatus: { status: number; count: number }[]; overTime: { t: number; c1xx: number; c2xx: number; c3xx: number; c4xx: number; c5xx: number }[] };
     latency: { stepSeconds: number; total: Q; upstream: Q; overTime: ({ t: number } & Q)[] };
-    top: { key: string | null; requests: number; bytes: number; p95Us: number | null }[];
+    top: { key: string | null; label: string | null; requests: number; pageViews: number; visitors: number; bytes: number; p95Us: number | null }[];
     byHost: { key: string | null; requests: number; bytes: number; p95Us: number | null }[];
     ingest: { datagramsReceived: number; droppedReceive: number; droppedParse: number; parseErrors: number; truncated: number; rowsAppended: number; rowsLost: number; rowsOutOfRange: number; flushErrors: number; lastFlushMs: number; rowsPerSecond: number };
   }
@@ -94,14 +127,14 @@
       combined = res.nodes.filter((n) => n.ok).length;
       const sm = data.summary;
       summary = { requests: sm.requests, bytes: sm.bytes, errors_4xx: sm.errors4xx, errors_5xx: sm.errors5xx, error_rate: sm.errorRate,
-        unique_clients: sm.uniqueClients, p50_us: sm.p50Us, p95_us: sm.p95Us, p99_us: sm.p99Us };
+        unique_clients: sm.uniqueClients, page_views: sm.pageViews, visitors: sm.visitors, bot_requests: sm.botRequests, p50_us: sm.p50Us, p95_us: sm.p95Us, p99_us: sm.p99Us };
       requests = { metric: 'requests', step_seconds: data.requests.stepSeconds, points: data.requests.points };
       errors = { metric: 'errors', step_seconds: data.errors.stepSeconds, points: data.errors.points };
       status = { step_seconds: data.status.stepSeconds, by_status: data.status.byStatus,
         over_time: data.status.overTime.map((b) => ({ t: b.t, '1xx': b.c1xx, '2xx': b.c2xx, '3xx': b.c3xx, '4xx': b.c4xx, '5xx': b.c5xx })) };
       latency = { step_seconds: data.latency.stepSeconds, total: quantiles(data.latency.total), upstream: quantiles(data.latency.upstream),
         over_time: data.latency.overTime.map((b) => ({ t: b.t, ...quantiles(b) })) };
-      top = data.top.map((t) => ({ key: t.key, requests: t.requests, bytes: t.bytes, p95_us: t.p95Us }));
+      top = data.top.map((t) => ({ key: t.key, label: t.label, requests: t.requests, page_views: t.pageViews, visitors: t.visitors, bytes: t.bytes, p95_us: t.p95Us }));
       byHost = data.byHost.map((t) => ({ key: t.key, requests: t.requests, bytes: t.bytes, p95_us: t.p95Us }));
       const ig = data.ingest;
       ingest = {
@@ -131,6 +164,72 @@
     const timer = setInterval(() => load(f, all, d, nodes), 10_000);
     return () => clearInterval(timer);
   });
+
+  // ---- visitors: who the people (or bots) are and where they come from ----
+  type VRow = { key: string | null; label: string | null; requests: number; pageViews: number; visitors: number };
+  interface VisitorData {
+    vs: { pageViews: number; visitors: number };
+    countries: VRow[]; devices: VRow[]; browsers: VRow[]; oses: VRow[]; sources: VRow[]; referrers: VRow[];
+    campaigns: VRow[]; langs: VRow[]; networks: VRow[]; bots: VRow[];
+  }
+  const VISITORS = `query Visitors($v: Filter, $b: Filter) {
+    vs: summary(filter: $v) { pageViews visitors }
+    countries: top(filter: $v, dimension: COUNTRY, limit: 10, orderBy: VISITORS) { key label requests pageViews visitors }
+    devices: top(filter: $v, dimension: DEVICE, limit: 6, orderBy: VISITORS) { key label requests pageViews visitors }
+    browsers: top(filter: $v, dimension: BROWSER, limit: 8, orderBy: VISITORS) { key label requests pageViews visitors }
+    oses: top(filter: $v, dimension: OS, limit: 8, orderBy: VISITORS) { key label requests pageViews visitors }
+    sources: top(filter: $v, dimension: SOURCE, limit: 8, orderBy: VISITORS) { key label requests pageViews visitors }
+    referrers: top(filter: $v, dimension: REF_DOMAIN, limit: 11, orderBy: VISITORS) { key label requests pageViews visitors }
+    campaigns: top(filter: $v, dimension: UTM_CAMPAIGN, limit: 9, orderBy: VISITORS) { key label requests pageViews visitors }
+    langs: top(filter: $v, dimension: LANG, limit: 8, orderBy: VISITORS) { key label requests pageViews visitors }
+    networks: top(filter: $v, dimension: ASN, limit: 9, orderBy: VISITORS) { key label requests pageViews visitors }
+    bots: top(filter: $b, dimension: BROWSER, limit: 8) { key label requests pageViews visitors }
+  }`;
+  let vdata = $state<VisitorData | null>(null);
+  let vseq = 0;
+  async function loadVisitors(v: Record<string, unknown>, b: Record<string, unknown>, nodes: string) {
+    const mine = ++vseq;
+    try {
+      const res = await gqlNodes<VisitorData>(VISITORS, { v, b }, nodes);
+      if (mine === vseq) vdata = res.data;
+    } catch {
+      // The main panels report errors.
+    }
+  }
+  $effect(() => {
+    const v = visitorFilter;
+    const b = botFilter;
+    const nodes = nodesParam();
+    loadVisitors(v, b, nodes);
+    if (!refresh) return;
+    const timer = setInterval(() => loadVisitors(v, b, nodes), 10_000);
+    return () => clearInterval(timer);
+  });
+  const known = (rows: VRow[] | undefined) => (rows ?? []).filter((r) => r.key !== null);
+  const deviceNames: Record<string, string> = { desktop: 'Desktop', mobile: 'Mobile', tablet: 'Tablet', tv: 'TV', bot: 'Automated', other: 'Other' };
+  const sourceNames: Record<string, string> = { direct: 'Direct (no referrer)', internal: 'Within the site', search: 'Search engines', social: 'Social media', email: 'Email', website: 'Other websites' };
+  const langNames = (() => {
+    try { return new Intl.DisplayNames(undefined, { type: 'language' }); } catch { return null; }
+  })();
+  function nameOf(col: string, r: VRow): string {
+    if (r.key === null) return '(unknown)';
+    switch (col) {
+      case 'country': return countryName(r.key);
+      case 'device': return deviceNames[r.key] ?? r.key;
+      case 'source': return sourceNames[r.key] ?? r.key;
+      case 'lang': try { return langNames?.of(r.key) ?? r.key; } catch { return r.key; }
+      case 'asn': return r.label ? `${r.label} (AS${r.key})` : `AS${r.key}`;
+    }
+    return r.key;
+  }
+  function pick(col: string, key: string | null) {
+    if (key === null || !(col in matchFields)) return;
+    matches = { ...matches, [col]: key };
+  }
+  function unpick(col: string) {
+    const { [col]: _, ...rest } = matches;
+    matches = rest;
+  }
 
   // The server returns only buckets that saw traffic. Charts need every
   // bucket of the selected range: an idle bucket is zero requests (and no
@@ -198,6 +297,7 @@
 
   function drill(row: TopRow) {
     if (dim === 'path' && row.key) pathPrefix = row.key;
+    else pick(dim, row.key);
   }
 </script>
 
@@ -232,10 +332,19 @@
     <option value="">Any status</option>
     <option value="2">2xx</option><option value="3">3xx</option><option value="4">4xx</option><option value="5">5xx</option>
   </select>
+  <div class="seg" role="group" aria-label="Traffic">
+    <button class:on={who === ''} aria-pressed={who === ''} onclick={() => (who = '')}>All traffic</button>
+    <button class:on={who === 'humans'} aria-pressed={who === 'humans'} onclick={() => (who = 'humans')} title="Neither a bot by its user agent nor from a hosting or cloud network">People</button>
+    <button class:on={who === 'bots'} aria-pressed={who === 'bots'} onclick={() => (who = 'bots')}>Bots</button>
+  </div>
   {#if pathPrefix}
     <span class="tag">path starts with {pathPrefix}</span>
     <button class="small" onclick={() => (pathPrefix = '')}>Clear path filter</button>
   {/if}
+  {#each Object.entries(matches) as [col, v] (col)}
+    <span class="tag">{matchLabels[col]}: {nameOf(col, { key: v, label: null, requests: 0, pageViews: 0, visitors: 0 })}
+      <button class="link untag" aria-label="Remove this filter" onclick={() => unpick(col)}>×</button></span>
+  {/each}
 </div>
 
 {#if error}<div class="notice error" role="alert">{error}</div>{/if}
@@ -258,6 +367,8 @@
     <div class="sub num">median {micros(summary?.p50_us)}, 99th {micros(summary?.p99_us)}</div></div>
   <div class="card tile"><div class="label">Data sent</div><div class="value num">{bytes(summary?.bytes)}</div>
     <div class="sub num">about {short(summary?.unique_clients)} distinct clients</div></div>
+  <div class="card tile"><div class="label">Visitors{who === 'bots' ? ' (bots)' : ''}</div><div class="value num">{short(vdata?.vs.visitors)}</div>
+    <div class="sub num">{num(vdata?.vs.pageViews)} page views{#if who === '' && summary?.requests}; {percent(summary.bot_requests / summary.requests)} of requests from bots{/if}</div></div>
 </div>
 
 <section class="card flush">
@@ -368,8 +479,10 @@
                   <div class="bar" style="width:{(row.requests / topMax) * 100}%"></div>
                   {#if dim === 'path' && row.key}
                     <button class="link mono key" title="Filter by this path" onclick={() => drill(row)}>{row.key}</button>
+                  {:else if dim in matchFields && row.key}
+                    <button class="link key" title="Show only this" onclick={() => drill(row)}>{nameOf(dim, { key: row.key, label: row.label ?? null, requests: 0, pageViews: 0, visitors: 0 })}</button>
                   {:else}
-                    <span class="mono key" title={row.key ?? ''}>{row.key ?? '(none)'}</span>
+                    <span class="mono key" title={row.key ?? ''}>{row.key ? nameOf(dim, { key: row.key, label: row.label ?? null, requests: 0, pageViews: 0, visitors: 0 }) : '(none)'}</span>
                   {/if}
                 </td>
                 <td class="right num nowrap">{num(row.requests)}</td>
@@ -383,6 +496,64 @@
     {:else}<div class="empty">{loading ? 'Loading...' : 'Nothing to show.'}</div>{/if}
   </section>
 </div>
+
+{#snippet panel(title: string, col: string, rows: VRow[] | undefined, note = '', hideUnknown = false)}
+  {@const list = hideUnknown ? known(rows) : (rows ?? [])}
+  {@const max = Math.max(1, ...list.map((r) => r.visitors))}
+  <section class="card flush">
+    <header class="spread"><h2>{title}</h2>{#if note}<p class="muted">{note}</p>{/if}</header>
+    {#if list.length}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>{title}</th><th class="right">Visitors</th><th class="right">{col === 'bot' ? 'Requests' : 'Views'}</th></tr></thead>
+          <tbody>
+            {#each list as row (row.key)}
+              <tr>
+                <td class="keycell">
+                  <div class="bar" style="width:{((col === 'bot' ? row.requests : row.visitors) / (col === 'bot' ? Math.max(1, ...list.map((r) => r.requests)) : max)) * 100}%"></div>
+                  {#if col in matchFields && row.key !== null && !(col in matches)}
+                    <button class="link key" title="Show only this" onclick={() => pick(col, row.key)}>{nameOf(col, row)}</button>
+                  {:else}
+                    <span class="key">{col === 'bot' ? (row.key ?? '(unknown)') : nameOf(col, row)}</span>
+                  {/if}
+                </td>
+                <td class="right num nowrap">{short(row.visitors)}</td>
+                <td class="right num nowrap">{num(col === 'bot' ? row.requests : row.pageViews)}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    {:else}<div class="empty">{loading ? 'Loading...' : 'Nothing to show.'}</div>{/if}
+  </section>
+{/snippet}
+
+{#if vdata}
+  <div class="spread vhead">
+    <div class="row" style="align-items:baseline;gap:8px">
+      <h2>Visitors</h2>
+      <p class="muted">page views {who === 'bots' ? 'by bots' : 'by people'}; visitors are counted per day, without cookies</p>
+    </div>
+    {#if geoSource === 'dbip'}<p class="muted attribution"><a href="https://db-ip.com" target="_blank" rel="noreferrer">IP geolocation by DB-IP</a></p>{/if}
+  </div>
+  <div class="grid2">
+    {#if geoSource}
+      {@render panel('Countries', 'country', vdata.countries)}
+    {:else}
+      <section class="card"><header><h2>Countries</h2></header>
+        <div class="empty">Locations are not looked up yet.{#if auth.user?.is_admin} Choose an IP database under <a href="#/settings">Settings</a>, Visitor analytics.{/if}</div></section>
+    {/if}
+    {@render panel('Devices', 'device', vdata.devices)}
+    {@render panel('Browsers', 'browser', vdata.browsers)}
+    {@render panel('Operating systems', 'os', vdata.oses)}
+    {@render panel('Traffic sources', 'source', vdata.sources)}
+    {@render panel('Referring sites', 'ref_domain', vdata.referrers, 'other sites only', true)}
+    {#if known(vdata.campaigns).length}{@render panel('Campaigns', 'utm_campaign', vdata.campaigns, 'utm_campaign tag', true)}{/if}
+    {@render panel('Languages', 'lang', vdata.langs, 'the browser\'s first choice', true)}
+    {#if geoSource && known(vdata.networks).length}{@render panel('Networks', 'asn', vdata.networks, 'internet provider or host', true)}{/if}
+    {#if who !== 'bots'}{@render panel('Bots and scripts', 'bot', vdata.bots, 'requests, all kinds')}{/if}
+  </div>
+{/if}
 
 <script lang="ts" module>
   function stepLabel(seconds: number): string {
@@ -402,7 +573,7 @@
     .seg { width: 100%; }
     .seg button { flex: 1; padding: 6px 4px; font-size: 12.5px; }
   }
-  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 16px; }
   .tile .label { font-size: 12.5px; color: var(--text-2); font-weight: 550; }
   .tile .value { font-size: 28px; font-weight: 650; letter-spacing: -0.02em; margin: 2px 0; }
   .tile .sub { font-size: 12.5px; color: var(--muted); }
@@ -416,5 +587,9 @@
   .share { font-weight: 650; }
   tr.picked > td { background: var(--accent-soft); }
   .more { margin: 0; padding: 8px 16px; border-top: 1px solid var(--border); font-size: 13px; }
+  .vhead { margin-top: 8px; }
+  .vhead h2 { margin: 0; font-size: 17px; }
+  .attribution { font-size: 12px; margin: 0; }
+  .untag { margin-left: 4px; padding: 0 2px; text-decoration: none; }
   .key { position: relative; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; max-width: 100%; }
 </style>

@@ -20,7 +20,27 @@ type Filter struct {
 	StatusClass int // 2..5, 0 = all
 	Method      string
 	PathPrefix  string
+	// Traffic is "humans" (neither a bot by its User-Agent nor from a
+	// hosting network), "bots" (the rest), or "" for all.
+	Traffic   string
+	PageViews bool // only requests that loaded a page
+	// Match limits results to rows whose column equals the value, for the
+	// columns in MatchColumns: what clicking a row of a top list does.
+	Match []Match
 }
+
+type Match struct{ Column, Value string }
+
+// MatchColumns are the columns a Filter may match on. "asn" takes a number.
+var MatchColumns = map[string]bool{
+	"browser": true, "os": true, "device": true, "country": true, "region": true, "city": true, "asn": true,
+	"ref_domain": true, "source": true, "utm_source": true, "utm_medium": true, "utm_campaign": true, "lang": true,
+}
+
+const (
+	humanSQL = "(coalesce(is_bot, false) = false AND coalesce(datacenter, false) = false)"
+	botSQL   = "(coalesce(is_bot, false) OR coalesce(datacenter, false))"
+)
 
 // Querier builds and runs the whitelisted dashboard queries.
 type Querier struct {
@@ -75,6 +95,26 @@ func (q *Querier) source(f Filter) (sqlText string, args []any, ok bool) {
 		b.WriteString(" AND starts_with(path, ?)")
 		args = append(args, f.PathPrefix)
 	}
+	switch f.Traffic {
+	case "humans":
+		b.WriteString(" AND " + humanSQL)
+	case "bots":
+		b.WriteString(" AND " + botSQL)
+	}
+	if f.PageViews {
+		b.WriteString(" AND page_view")
+	}
+	for _, m := range f.Match {
+		if !MatchColumns[m.Column] { // checked by the caller; never let a name through unchecked
+			continue
+		}
+		if m.Column == "asn" {
+			b.WriteString(" AND asn = TRY_CAST(? AS UINTEGER)")
+		} else {
+			b.WriteString(" AND " + m.Column + " = ?")
+		}
+		args = append(args, m.Value)
+	}
 	return b.String(), args, true
 }
 
@@ -127,6 +167,9 @@ type Summary struct {
 	Errors5xx     int64    `json:"errors_5xx"`
 	ErrorRate     float64  `json:"error_rate"` // 5xx / requests
 	UniqueClients int64    `json:"unique_clients"`
+	PageViews     int64    `json:"page_views"`
+	Visitors      int64    `json:"visitors"`     // approximate distinct visitor ids; ids change daily
+	BotRequests   int64    `json:"bot_requests"` // from bots or hosting networks
 	P50US         *float64 `json:"p50_us"`
 	P95US         *float64 `json:"p95_us"`
 	P99US         *float64 `json:"p99_us"`
@@ -139,12 +182,15 @@ func (q *Querier) Summary(ctx context.Context, f Filter) (Summary, error) {
 			count(*) FILTER (WHERE status >= 400 AND status < 500),
 			count(*) FILTER (WHERE status >= 500),
 			approx_count_distinct(client_ip),
+			count(*) FILTER (WHERE page_view),
+			approx_count_distinct(visitor),
+			count(*) FILTER (WHERE ` + botSQL + `),
 			approx_quantile(request_time_us, 0.5)::DOUBLE,
 			approx_quantile(request_time_us, 0.95)::DOUBLE,
 			approx_quantile(request_time_us, 0.99)::DOUBLE` + src
 	}, nil, func(r *sql.Rows) error {
 		var p50, p95, p99 sql.NullFloat64
-		if err := r.Scan(&s.Requests, &s.Bytes, &s.Errors4xx, &s.Errors5xx, &s.UniqueClients, &p50, &p95, &p99); err != nil {
+		if err := r.Scan(&s.Requests, &s.Bytes, &s.Errors4xx, &s.Errors5xx, &s.UniqueClients, &s.PageViews, &s.Visitors, &s.BotRequests, &p50, &p95, &p99); err != nil {
 			return err
 		}
 		s.P50US, s.P95US, s.P99US = fptr(p50), fptr(p95), fptr(p99)
@@ -188,10 +234,12 @@ func bucketExpr(step time.Duration) string {
 }
 
 var metricExprs = map[string]string{
-	"requests": "count(*)::DOUBLE",
-	"bytes":    "coalesce(sum(bytes_sent), 0)::DOUBLE",
-	"p95":      "approx_quantile(request_time_us, 0.95)::DOUBLE",
-	"errors":   "(count(*) FILTER (WHERE status >= 500))::DOUBLE",
+	"requests":   "count(*)::DOUBLE",
+	"bytes":      "coalesce(sum(bytes_sent), 0)::DOUBLE",
+	"p95":        "approx_quantile(request_time_us, 0.95)::DOUBLE",
+	"errors":     "(count(*) FILTER (WHERE status >= 500))::DOUBLE",
+	"page_views": "(count(*) FILTER (WHERE page_view))::DOUBLE",
+	"visitors":   "approx_count_distinct(visitor)::DOUBLE",
 }
 
 var ErrBadParam = errors.New("invalid parameter")
@@ -359,34 +407,79 @@ var dimExprs = map[string]string{
 	// however many domain names it answers to. Redirection and 404 hosts
 	// share id 0.
 	"proxy_host": "CAST(host_id AS VARCHAR)",
+	// Visitor analytics (package enrich).
+	"browser":         "browser",
+	"browser_version": "browser || coalesce(' ' || browser_version, '')",
+	"os":              "os",
+	"device":          "device",
+	"country":         "country",
+	"region":          "coalesce(country || ', ', '') || region",
+	"city":            "coalesce(country || ', ', '') || city",
+	"asn":             "CAST(asn AS VARCHAR)",
+	"ref_domain":      "CASE WHEN source IS DISTINCT FROM 'internal' THEN ref_domain END", // other sites only
+	"source":          "source",
+	"utm_source":      "utm_source",
+	"utm_medium":      "utm_medium",
+	"utm_campaign":    "utm_campaign",
+	"lang":            "lang",
+}
+
+// dimLabels give some dimensions a readable label beside the key.
+var dimLabels = map[string]string{
+	"asn": "any_value(as_org)",
 }
 
 type TopRow struct {
-	Key      *string  `json:"key"`
-	Requests int64    `json:"requests"`
-	Bytes    int64    `json:"bytes"`
-	P95US    *float64 `json:"p95_us"`
+	Key       *string  `json:"key"`
+	Label     *string  `json:"label,omitempty"` // a name for the key, such as a network's owner
+	Requests  int64    `json:"requests"`
+	PageViews int64    `json:"page_views"`
+	Visitors  int64    `json:"visitors"`
+	Bytes     int64    `json:"bytes"`
+	P95US     *float64 `json:"p95_us"`
+}
+
+// topOrders are what a top list can be ranked by.
+var topOrders = map[string]string{
+	"requests":   "n",
+	"page_views": "count(*) FILTER (WHERE page_view)",
+	"visitors":   "approx_count_distinct(visitor)",
 }
 
 func (q *Querier) Top(ctx context.Context, f Filter, dim string, limit int) ([]TopRow, error) {
+	return q.TopBy(ctx, f, dim, "requests", limit)
+}
+
+// TopBy is Top ranked by requests, page_views or visitors.
+func (q *Querier) TopBy(ctx context.Context, f Filter, dim, by string, limit int) ([]TopRow, error) {
+	order, ok := topOrders[by]
+	if !ok {
+		return nil, fmt.Errorf("%w: order", ErrBadParam)
+	}
 	col, ok := dimExprs[dim]
 	if !ok {
 		return nil, fmt.Errorf("%w: dim", ErrBadParam)
 	}
 	out := []TopRow{}
+	label := "NULL::VARCHAR"
+	if l, ok := dimLabels[dim]; ok {
+		label = l
+	}
 	err := q.run(ctx, f, func(src string) string {
 		return "SELECT " + col + ` AS k, count(*) AS n, coalesce(sum(bytes_sent), 0)::BIGINT,
-			approx_quantile(request_time_us, 0.95)::DOUBLE` + src + " GROUP BY k ORDER BY n DESC, k LIMIT ?"
+			approx_quantile(request_time_us, 0.95)::DOUBLE, ` + label + `,
+			count(*) FILTER (WHERE page_view), approx_count_distinct(visitor)` + src + " GROUP BY k ORDER BY " + order + " DESC, n DESC, k LIMIT ?"
 	}, []any{limit}, func(r *sql.Rows) error {
 		var t TopRow
-		var k sql.NullString
+		var k, l sql.NullString
 		var p sql.NullFloat64
-		if err := r.Scan(&k, &t.Requests, &t.Bytes, &p); err != nil {
+		if err := r.Scan(&k, &t.Requests, &t.Bytes, &p, &l, &t.PageViews, &t.Visitors); err != nil {
 			return err
 		}
 		if k.Valid {
 			t.Key = &k.String
 		}
+		t.Label = sptr(l)
 		t.P95US = fptr(p)
 		out = append(out, t)
 		return nil
@@ -445,6 +538,13 @@ type Request struct {
 	Referer        *string   `json:"referer"`
 	UserAgent      *string   `json:"user_agent"`
 	RequestID      string    `json:"request_id"`
+	Browser        *string   `json:"browser"`
+	OS             *string   `json:"os"`
+	Device         *string   `json:"device"`
+	Country        *string   `json:"country"`
+	City           *string   `json:"city"`
+	ASOrg          *string   `json:"as_org"`
+	IsBot          *bool     `json:"is_bot"` // by its User-Agent or its network
 }
 
 // Cursor is the keyset position: rows strictly before (TS, RequestID).
@@ -466,15 +566,23 @@ func (q *Querier) Requests(ctx context.Context, f Filter, before *Cursor, limit 
 	err := q.run(ctx, f, func(src string) string {
 		return `SELECT ts, host_id, host, client_ip, method, path, query, protocol, status,
 			bytes_sent::BIGINT, request_time_us::BIGINT, upstream_time_us::BIGINT, upstream_status::BIGINT,
-			upstream_addr, referer, user_agent, coalesce(request_id, '')` + src + keyset +
+			upstream_addr, referer, user_agent, coalesce(request_id, ''),
+			browser, os, device, country, city, as_org, CASE WHEN is_bot IS NULL AND datacenter IS NULL THEN NULL ELSE ` + botSQL + ` END` + src + keyset +
 			" ORDER BY ts DESC, coalesce(request_id, '') DESC LIMIT ?"
 	}, extra, func(r *sql.Rows) error {
 		var x Request
 		var host, ip, method, path, query, proto, uaddr, ref, ua sql.NullString
 		var bytes, rt, ut, us sql.NullInt64
+		var browser, os, device, country, city, org sql.NullString
+		var bot sql.NullBool
 		if err := r.Scan(&x.TS, &x.HostID, &host, &ip, &method, &path, &query, &proto, &x.Status,
-			&bytes, &rt, &ut, &us, &uaddr, &ref, &ua, &x.RequestID); err != nil {
+			&bytes, &rt, &ut, &us, &uaddr, &ref, &ua, &x.RequestID,
+			&browser, &os, &device, &country, &city, &org, &bot); err != nil {
 			return err
+		}
+		x.Browser, x.OS, x.Device, x.Country, x.City, x.ASOrg = sptr(browser), sptr(os), sptr(device), sptr(country), sptr(city), sptr(org)
+		if bot.Valid {
+			x.IsBot = &bot.Bool
 		}
 		x.Host, x.ClientIP, x.Method, x.Path, x.Query, x.Protocol = sptr(host), sptr(ip), sptr(method), sptr(path), sptr(query), sptr(proto)
 		x.UpstreamAddr, x.Referer, x.UserAgent = sptr(uaddr), sptr(ref), sptr(ua)

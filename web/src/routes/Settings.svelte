@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { get, post, put, del, errorText, type User, type AccessList } from '../lib/api';
+  import { get, post, put, del, errorText, type User, type AccessList, type VisitorSettings, type GeoStatus } from '../lib/api';
   import { auth, toast, features, cluster } from '../lib/state.svelte';
   import { dateTime, date } from '../lib/format';
   import Modal from '../components/Modal.svelte';
@@ -24,6 +24,56 @@
       toast(errorText(err), 'error');
     } finally {
       savingRetention = false;
+    }
+  }
+
+  // ---- visitor analytics: IP database and address shortening ----
+  let vis = $state<VisitorSettings | null>(null);
+  let geo = $state<GeoStatus>({ state: 'off' });
+  let savingVis = $state(false);
+  let visError = $state('');
+  async function loadVisitors() {
+    try {
+      const r = await get<{ settings: VisitorSettings; geo: GeoStatus }>('/api/v1/settings/visitors');
+      vis = { ...r.settings, maxmind_license_key: '' };
+      geo = r.geo;
+    } catch {
+      vis = null; // analytics off, or not an administrator
+    }
+  }
+  $effect(() => {
+    if (admin && features.analytics) loadVisitors();
+  });
+  // While a download runs, look again now and then.
+  $effect(() => {
+    if (geo.state !== 'downloading') return;
+    const t = setInterval(loadVisitors, 3000);
+    return () => clearInterval(t);
+  });
+  async function saveVisitors(e: SubmitEvent) {
+    e.preventDefault();
+    if (!vis) return;
+    savingVis = true;
+    visError = '';
+    try {
+      const r = await put<{ settings: VisitorSettings; geo: GeoStatus }>('/api/v1/settings/visitors', vis);
+      vis = { ...r.settings, maxmind_license_key: '' };
+      geo = r.geo;
+      toast(vis.geo_source ? 'Saved. The IP database is being fetched; stored requests are filled in afterwards.' : 'Saved.');
+      setTimeout(loadVisitors, 1500);
+    } catch (err) {
+      visError = errorText(err);
+    } finally {
+      savingVis = false;
+    }
+  }
+  async function updateGeoNow() {
+    try {
+      await post('/api/v1/settings/visitors/update', {});
+      toast('Checking for a newer IP database.');
+      setTimeout(loadVisitors, 1500);
+    } catch (err) {
+      toast(errorText(err), 'error');
     }
   }
 
@@ -342,6 +392,63 @@
       {#if admin}<div><button class="primary" disabled={savingRetention}>Save</button></div>{/if}
     </form>
   </section>
+
+  {#if admin && features.analytics && vis}
+    <section class="card">
+      <header><h2>Visitor analytics</h2><p class="muted">Browser, device and traffic source are always worked out from the logs. Locations need an IP database.</p></header>
+      <form class="stack" onsubmit={saveVisitors}>
+        <label class="field">Visitor locations
+          <select bind:value={vis.geo_source} style="max-width:420px">
+            <option value="">Off</option>
+            <option value="dbip">DB-IP Lite (free, no account, updated monthly)</option>
+            <option value="maxmind">MaxMind GeoLite2 (free account and license key)</option>
+            <option value="files">My own database files (.mmdb)</option>
+          </select>
+          <small>
+            {#if vis.geo_source === 'dbip'}Downloaded from db-ip.com by this server; addresses are looked up here, never sent anywhere.
+              Licensed CC BY 4.0: the dashboard credits DB-IP.
+            {:else if vis.geo_source === 'maxmind'}Downloaded from maxmind.com with your key, twice a week; addresses are looked up here, never sent anywhere.
+            {:else if vis.geo_source === 'files'}Any MaxMind DB format file (MaxMind, DB-IP, IPinfo). ngmym reads it again when it changes; keeping it current is up to you.
+            {:else}Country, city and network of each visitor are not looked up.{/if}
+          </small>
+        </label>
+        {#if vis.geo_source === 'dbip' || vis.geo_source === 'maxmind'}
+          <div class="row wrap" role="radiogroup" aria-label="Detail">
+            <label class="check"><input type="radio" bind:group={vis.geo_city} value={false} /> Country (about 10 MB)</label>
+            <label class="check"><input type="radio" bind:group={vis.geo_city} value={true} /> Country, region and city (about {vis.geo_source === 'dbip' ? '130' : '60'} MB)</label>
+          </div>
+        {/if}
+        {#if vis.geo_source === 'maxmind'}
+          <div class="form-grid">
+            <label class="field">Account ID<input bind:value={vis.maxmind_account_id} inputmode="numeric" autocomplete="off" required /></label>
+            <label class="field">License key
+              <input type="password" bind:value={vis.maxmind_license_key} autocomplete="new-password"
+                placeholder={vis.has_maxmind_license_key ? 'Stored; leave empty to keep it' : ''} required={!vis.has_maxmind_license_key} />
+            </label>
+          </div>
+        {/if}
+        {#if vis.geo_source === 'files'}
+          <div class="form-grid">
+            <label class="field">Country or city database<input bind:value={vis.location_file} class="mono" placeholder="/var/lib/GeoIP/GeoLite2-City.mmdb" required /></label>
+            <label class="field">Network (ASN) database, optional<input bind:value={vis.asn_file} class="mono" placeholder="/var/lib/GeoIP/GeoLite2-ASN.mmdb" /></label>
+          </div>
+        {/if}
+        <label class="check"><input type="checkbox" bind:checked={vis.shorten_ips} /> Shorten stored visitor addresses</label>
+        <small class="hint" style="margin-top:-8px">Keeps 203.0.113.0 instead of 203.0.113.77 (IPv6: the first 48 bits), after the location and the daily
+          visitor id were worked out from the full address. Applies to stored requests too. Access lists and rate limits are not affected.</small>
+        {#if visError}<div class="notice error" role="alert">{visError}</div>{/if}
+        <div class="row wrap">
+          <button class="primary" disabled={savingVis}>Save</button>
+          {#if geo.state !== 'off'}
+            <span class="badge {geo.state === 'ready' ? 'good' : geo.state === 'error' ? 'bad' : ''}">{geo.state === 'ready' ? 'In use' : geo.state === 'downloading' ? 'Downloading...' : 'Not working'}</span>
+            {#if geo.location}<span class="hint">{geo.location}{geo.asn ? ` and ${geo.asn}` : ''}{geo.built ? `, built ${date(Date.parse(geo.built) / 1000)}` : ''}</span>{/if}
+            {#if vis.geo_source === 'dbip' || vis.geo_source === 'maxmind'}<button type="button" class="small" onclick={updateGeoNow}>Update now</button>{/if}
+          {/if}
+        </div>
+        {#if geo.error}<div class="notice {geo.state === 'ready' ? 'warn' : 'error'}" role="status">{geo.error}{geo.state === 'ready' ? ' The database already loaded stays in use.' : ''}</div>{/if}
+      </form>
+    </section>
+  {/if}
 
   <section class="card">
     <header><h2>Your password</h2></header>

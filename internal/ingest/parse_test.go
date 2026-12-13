@@ -181,3 +181,21 @@ func TestSalvageTruncatedLines(t *testing.T) {
 		t.Errorf("garbage accepted: %+v", r)
 	}
 }
+
+func TestParseVisitorHeaders(t *testing.T) {
+	line := strings.Replace(sample, `"rid":"abc123"}`, `"rid":"abc123","sfd":"document","ct":"text/html; charset=utf-8",`+
+		`"chm":"?1","chp":"\"Android\"","al":"de-DE,de;q=0.9"}`, 1)
+	r, err := parseLine(t, line)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.FetchDest != "document" || r.ContentType != "text/html; charset=utf-8" || r.CHMobile != "?1" ||
+		r.CHPlatform != `"Android"` || r.AcceptLanguage != "de-DE,de;q=0.9" {
+		t.Fatalf("%+v", r)
+	}
+	// nginx logs "-" for a header that was not sent.
+	r, _ = parseLine(t, strings.Replace(sample, `"rid":"abc123"}`, `"rid":"abc123","sfd":"-","ct":"-","al":"-"}`, 1))
+	if r.FetchDest != "" || r.ContentType != "" || r.AcceptLanguage != "" {
+		t.Fatalf("dash kept: %+v", r)
+	}
+}

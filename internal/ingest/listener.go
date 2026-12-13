@@ -25,6 +25,9 @@ type Options struct {
 	RawBuffer    int
 	RowBuffer    int
 	ParseWorkers int
+	// Enrich, when set, is called once per parse worker and returns the
+	// function that worker runs on every parsed row (package enrich).
+	Enrich func() func(*analytics.Row)
 }
 
 // Stats are cumulative counters, safe to read from any goroutine.
@@ -237,6 +240,10 @@ func (p *Pipeline) release(b *[]byte) {
 func (p *Pipeline) parseLoop() {
 	defer p.wg.Done()
 	var parser fastjson.Parser
+	enrich := func(*analytics.Row) {}
+	if p.opt.Enrich != nil {
+		enrich = p.opt.Enrich()
+	}
 	for b := range p.raw {
 		var row analytics.Row
 		salvaged, err := ParseLine(&parser, *b, &row)
@@ -253,6 +260,7 @@ func (p *Pipeline) parseLoop() {
 			p.salvaged.Add(1)
 		}
 		p.release(b)
+		enrich(&row)
 		select {
 		case p.rows <- row:
 		default:

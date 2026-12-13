@@ -151,6 +151,10 @@ sets up. To build from source, see [Building](#building).
   traffic, requests, errors, response times, status codes, top paths and
   clients, and the raw request log. Data is kept
   for 72 hours by default.
+- **Visitor analytics** from the same log, without cookies or a tracking
+  script: visitors and page views, browsers, operating systems, devices,
+  traffic sources, referring sites, campaigns, languages, bots, and with a
+  free IP database, countries, cities and networks.
 - **nginx control:** live status, start, stop, restart, reload, log download,
   and a history of configuration changes with rollback.
 - **Import** from Nginx Proxy Manager.
@@ -466,6 +470,62 @@ A server without analytics can be a node of a cluster. Its Analytics pages
 then show the other nodes' data, and it is marked "no analytics" in the node
 selector.
 
+## Visitor analytics
+
+Besides the server's view (requests, errors, response times), the dashboard
+shows who the visitors are. All of it comes from what nginx logs, worked out
+by ngmym as each line arrives: there is no cookie and no script in your pages.
+
+| What | Worked out from |
+|---|---|
+| Browser and version, operating system, device (desktop, mobile, tablet, TV) | The User-Agent, and the client hints Chromium browsers send (`Sec-CH-UA-Mobile`, `Sec-CH-UA-Platform`) |
+| Bots and scripts | The User-Agent (crawlers, monitors, `curl`, HTTP libraries, headless browsers, an empty one), and with an IP database, hosting and cloud networks |
+| Page views | Requests for an HTML page (`Sec-Fetch-Dest: document`, or an HTML response), not images, scripts or API calls |
+| Visitors | A hash of the site, the address and the User-Agent with a random salt that changes every day and is then thrown away. The same browser is one visitor within a day; days cannot be linked, and the id cannot be turned back into an address. Over several days the count is of visitor-days |
+| Traffic source and referring site | The Referer: direct, within the site, search engines, social media, email, other websites |
+| Campaigns | `utm_source`, `utm_medium` and `utm_campaign` in the URL |
+| Language | The first choice in `Accept-Language` |
+| Country, region, city, network | The address, looked up in an IP database on the server itself (see below) |
+
+The "People" and "Bots" buttons filter every panel; clicking a country, browser,
+source and so on filters by it. The visitor panels count page views by people
+unless "Bots" is picked. Requests stored by an earlier version are filled in
+in the background after an upgrade, except for the language and for page
+views, which are then guessed from the path.
+
+**Locations** need an IP database. Under Settings, Visitor analytics, choose:
+
+- **DB-IP Lite:** free, no account. ngmym downloads it from db-ip.com each
+  month (country: about 10 MB, city: about 130 MB). The dashboard credits
+  DB-IP, as its licence (CC BY 4.0) asks.
+- **MaxMind GeoLite2:** free with an account and license key; downloaded
+  twice a week.
+- **Your own `.mmdb` files**, from any provider using that format (MaxMind,
+  DB-IP, IPinfo). ngmym reads them again when they change.
+
+Addresses are looked up on the server and are never sent anywhere. Requests
+recorded before a database was loaded get their locations once it is.
+
+**Privacy:** turn on "Shorten stored visitor addresses" to keep only
+`203.0.113.0` instead of `203.0.113.77` (for IPv6 the first 48 bits). The
+location and visitor id are worked out from the full address first, and
+requests already stored are shortened too. Access lists and rate limits are
+not affected: they act in nginx before anything is stored.
+
+**Behind a proxy or CDN** (Cloudflare, a load balancer), every request seems
+to come from the proxy. List its addresses under nginx options, Visitor
+addresses, and pick the header it puts the visitor's address in. nginx then
+uses the visitor's address everywhere: in analytics, access lists and rate
+limits.
+
+API: the analytics filter takes `traffic` (`humans` or `bots`),
+`page_views=true`, and `browser`, `os`, `device`, `country`, `asn`,
+`ref_domain`, `source`, `utm_source`, `utm_medium`, `utm_campaign` and `lang`;
+`/api/analytics/top` takes those as `dim` and `order=visitors` or
+`order=page_views`. GraphQL has the same as `Filter` fields, `Dimension`
+values and `top(orderBy:)`. Settings: `GET`/`PUT /api/v1/settings/visitors`
+and `POST /api/v1/settings/visitors/update`.
+
 ## Clustering
 
 Several ngmym servers, each next to its own nginx, can hold the same
@@ -525,6 +585,7 @@ leaves nginx's own behaviour.
 | Request handling | Largest upload, client idle timeout, backend connect and response timeouts, response buffering |
 | Performance | gzip and its minimum size, cache time, skipping the cache for signed-in visitors, load balancing method and idle backend connections (per host) |
 | Security | Rate limit and burst per visitor address, security headers, TLS versions and hiding the nginx version (server-wide) |
+| Visitor addresses | Trusted proxies and the header that carries the visitor's address, when ngmym is behind a CDN or load balancer (server-wide) |
 
 Things to know:
 

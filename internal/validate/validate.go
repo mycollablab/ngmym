@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/mail"
+	"net/netip"
 	"sort"
 	"strconv"
 	"strings"
@@ -533,6 +534,55 @@ func ErrorPage(code int, body string) error {
 	return nil
 }
 
+// realIP checks the trusted proxies and puts them in canonical form.
+func realIP(o *store.NginxOptions) error {
+	if len(o.RealIPFrom) > 200 {
+		return errf("at most 200 trusted proxy ranges")
+	}
+	seen := map[string]bool{}
+	out := []string{}
+	for _, raw := range o.RealIPFrom {
+		v := strings.TrimSpace(raw)
+		if v == "" {
+			continue
+		}
+		var pfx netip.Prefix
+		if a, err := netip.ParseAddr(v); err == nil {
+			pfx = netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen())
+		} else if p, err := netip.ParsePrefix(v); err == nil {
+			pfx = p.Masked()
+		} else {
+			return errf("%q is not an IP address or CIDR range", v)
+		}
+		if pfx.Bits() == 0 {
+			return errf("trusting %s would let any client pick the address it is logged and filtered as", v)
+		}
+		c := pfx.String()
+		if pfx.IsSingleIP() {
+			c = pfx.Addr().String()
+		}
+		if !seen[c] {
+			seen[c] = true
+			out = append(out, c)
+		}
+	}
+	if len(out) == 0 {
+		o.RealIPFrom = nil
+	} else {
+		o.RealIPFrom = out
+	}
+	if o.RealIPHeader != nil {
+		switch *o.RealIPHeader {
+		case "X-Forwarded-For":
+			o.RealIPHeader = nil // the default
+		case "X-Real-IP", "CF-Connecting-IP", "True-Client-IP":
+		default:
+			return errf("the client address header must be X-Forwarded-For, X-Real-IP, CF-Connecting-IP or True-Client-IP")
+		}
+	}
+	return nil
+}
+
 // NginxOptions checks typed nginx options. perHost says which set this is:
 // the server-wide fields are refused on a host and the per-host fields are
 // refused in the defaults, so a value can never silently do nothing.
@@ -568,8 +618,11 @@ func NginxOptions(o *store.NginxOptions, perHost bool) error {
 	if o.TLSProfile != nil && *o.TLSProfile != "intermediate" && *o.TLSProfile != "modern" {
 		return errf("the TLS profile must be intermediate or modern")
 	}
-	if perHost && (o.TLSProfile != nil || o.HideVersion != nil) {
-		return errf("the TLS profile and hiding the nginx version are set for the whole server, not per host")
+	if perHost && (o.TLSProfile != nil || o.HideVersion != nil || o.RealIPFrom != nil || o.RealIPHeader != nil) {
+		return errf("the TLS profile, hiding the nginx version and trusted proxies are set for the whole server, not per host")
+	}
+	if err := realIP(o); err != nil {
+		return err
 	}
 	if !perHost && (o.LBMethod != nil || o.UpstreamKeepalive != nil) {
 		return errf("load balancing and backend keepalive are set per host")
