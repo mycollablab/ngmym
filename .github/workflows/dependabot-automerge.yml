@@ -1,0 +1,36 @@
+# Turns on auto-merge for Dependabot pull requests that only move a
+# dependency up a minor or patch version. GitHub then squash-merges the pull
+# request once every check the main ruleset requires has passed, so a
+# failing build or scan still stops it.
+#
+# Left for a person to merge:
+#   - major version updates (they can change behaviour or need code changes)
+#   - DuckDB, which decides the binary's CPU needs and the analytics file
+#     format, and is kept out of the groups in dependabot.yml for that reason
+#
+# A merge made with the workflow's token does not start other workflows, so
+# the `edge` pre-release is rebuilt with the next merge made by a person.
+name: dependabot-automerge
+on: pull_request
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  automerge:
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.repository == 'mycollablab/ngmym'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - id: meta
+        uses: dependabot/fetch-metadata@v2
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - if: >-
+          steps.meta.outputs.update-type != 'version-update:semver-major' &&
+          !contains(steps.meta.outputs.dependency-names, 'duckdb')
+        run: gh pr merge --auto --squash "$PR_URL"
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
