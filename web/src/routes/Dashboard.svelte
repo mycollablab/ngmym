@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { get, gql, gqlNodes, errorText, timeRanges, retentionHours, type NodeReport, type Summary, type Series, type StatusBreakdown, type Latency, type TopRow, type HostRef, type IngestStats } from '../lib/api';
+  import { get, gql, gqlNodes, errorText, timeRanges, retentionHours, type NodeReport, type Summary, type Series, type StatusBreakdown, type Latency, type TopRow, type HostRef, type IngestStats, botCategories } from '../lib/api';
   import { num, short, bytes, micros, percent, countryName } from '../lib/format';
   import Chart from '../components/Chart.svelte';
   import { route, cluster, nodesParam, auth } from '../lib/state.svelte';
@@ -27,16 +27,17 @@
     { key: 'utm_source', label: 'Campaign sources' },
     { key: 'utm_campaign', label: 'Campaigns' },
     { key: 'lang', label: 'Languages' },
+    { key: 'blocked', label: 'Stopped by bot protection' },
   ];
 
   // Visitor fields a click on a row filters by: column -> GraphQL filter field.
   const matchFields: Record<string, string> = {
     browser: 'browser', os: 'os', device: 'device', country: 'country', asn: 'asn', ref_domain: 'refDomain',
-    source: 'source', utm_source: 'utmSource', utm_campaign: 'utmCampaign', lang: 'lang',
+    source: 'source', utm_source: 'utmSource', utm_campaign: 'utmCampaign', lang: 'lang', blocked: 'blocked',
   };
   const matchLabels: Record<string, string> = {
     browser: 'browser', os: 'system', device: 'device', country: 'country', asn: 'network', ref_domain: 'from',
-    source: 'source', utm_source: 'campaign source', utm_campaign: 'campaign', lang: 'language',
+    source: 'source', utm_source: 'campaign source', utm_campaign: 'campaign', lang: 'language', blocked: 'stopped',
   };
   let who = $state<'' | 'humans' | 'bots'>('');
   let matches = $state<Record<string, string>>({});
@@ -170,12 +171,12 @@
   interface VisitorData {
     vs: { pageViews: number; visitors: number };
     countries: VRow[]; devices: VRow[]; browsers: VRow[]; oses: VRow[]; sources: VRow[]; referrers: VRow[];
-    campaigns: VRow[]; langs: VRow[]; networks: VRow[]; bots: VRow[];
+    campaigns: VRow[]; langs: VRow[]; networks: VRow[]; bots: VRow[]; blocked: VRow[];
     visits: { visits: number; bounces: number; pageViews: number; durationS: number };
     entries: VisitRow[]; exits: VisitRow[];
   }
   type VisitRow = { key: string | null; visits: number; bounces: number; pageViews: number; durationS: number };
-  const VISITORS = `query Visitors($v: Filter, $b: Filter) {
+  const VISITORS = `query Visitors($v: Filter, $b: Filter, $a: Filter) {
     vs: summary(filter: $v) { pageViews visitors }
     countries: top(filter: $v, dimension: COUNTRY, limit: 10, orderBy: VISITORS) { key label requests pageViews visitors }
     devices: top(filter: $v, dimension: DEVICE, limit: 6, orderBy: VISITORS) { key label requests pageViews visitors }
@@ -187,6 +188,7 @@
     langs: top(filter: $v, dimension: LANG, limit: 8, orderBy: VISITORS) { key label requests pageViews visitors }
     networks: top(filter: $v, dimension: ASN, limit: 9, orderBy: VISITORS) { key label requests pageViews visitors }
     bots: top(filter: $b, dimension: BROWSER, limit: 8) { key label requests pageViews visitors }
+    blocked: top(filter: $a, dimension: BLOCKED, limit: 11) { key label requests pageViews visitors }
     visits(filter: $v) { visits bounces pageViews durationS }
     entries: visitTop(filter: $v, by: ENTRY_PAGE, limit: 8) { key visits bounces pageViews durationS }
     exits: visitTop(filter: $v, by: EXIT_PAGE, limit: 8) { key visits bounces pageViews durationS }
@@ -202,10 +204,10 @@
   const ratio = (a: number, b: number) => (b ? a / b : 0);
   let vdata = $state<VisitorData | null>(null);
   let vseq = 0;
-  async function loadVisitors(v: Record<string, unknown>, b: Record<string, unknown>, nodes: string) {
+  async function loadVisitors(v: Record<string, unknown>, b: Record<string, unknown>, a: Record<string, unknown>, nodes: string) {
     const mine = ++vseq;
     try {
-      const res = await gqlNodes<VisitorData>(VISITORS, { v, b }, nodes);
+      const res = await gqlNodes<VisitorData>(VISITORS, { v, b, a }, nodes);
       if (mine === vseq) vdata = res.data;
     } catch {
       // The main panels report errors.
@@ -214,13 +216,22 @@
   $effect(() => {
     const v = visitorFilter;
     const b = botFilter;
+    const a = filter;
     const nodes = nodesParam();
-    loadVisitors(v, b, nodes);
+    loadVisitors(v, b, a, nodes);
     if (!refresh) return;
-    const timer = setInterval(() => loadVisitors(v, b, nodes), 10_000);
+    const timer = setInterval(() => loadVisitors(v, b, a, nodes), 10_000);
     return () => clearInterval(timer);
   });
   const known = (rows: VRow[] | undefined) => (rows ?? []).filter((r) => r.key !== null);
+  // Why bot protection stopped requests (the "blocked" column).
+  const blockedNames: Record<string, string> = {
+    banned: 'Banned address', fake_crawler: 'Fake crawler', country: 'Country rule', probe: 'Probe path', challenge: 'Shown the challenge',
+  };
+  function blockedName(key: string): string {
+    if (key.startsWith('bot:')) return 'Bot type: ' + (botCategories.find((c) => c.key === key.slice(4))?.label ?? key.slice(4));
+    return blockedNames[key] ?? key;
+  }
   const deviceNames: Record<string, string> = { desktop: 'Desktop', mobile: 'Mobile', tablet: 'Tablet', tv: 'TV', bot: 'Automated', other: 'Other' };
   const sourceNames: Record<string, string> = { direct: 'Direct (no referrer)', internal: 'Within the site', search: 'Search engines', social: 'Social media', email: 'Email', website: 'Other websites' };
   const langNames = (() => {
@@ -234,6 +245,7 @@
       case 'source': return sourceNames[r.key] ?? r.key;
       case 'lang': try { return langNames?.of(r.key) ?? r.key; } catch { return r.key; }
       case 'asn': return r.label ? `${r.label} (AS${r.key})` : `AS${r.key}`;
+      case 'blocked': return blockedName(r.key);
     }
     return r.key;
   }
@@ -514,18 +526,19 @@
 
 {#snippet panel(title: string, col: string, rows: VRow[] | undefined, note = '', hideUnknown = false)}
   {@const list = hideUnknown ? known(rows) : (rows ?? [])}
-  {@const max = Math.max(1, ...list.map((r) => r.visitors))}
+  {@const perRequest = col === 'bot' || col === 'blocked'}
+  {@const max = Math.max(1, ...list.map((r) => (perRequest ? r.requests : r.visitors)))}
   <section class="card flush">
     <header class="spread"><h2>{title}</h2>{#if note}<p class="muted">{note}</p>{/if}</header>
     {#if list.length}
       <div class="table-wrap">
         <table>
-          <thead><tr><th>{title}</th><th class="right">Visitors</th><th class="right">{col === 'bot' ? 'Requests' : 'Views'}</th></tr></thead>
+          <thead><tr><th>{title}</th><th class="right">Visitors</th><th class="right">{perRequest ? 'Requests' : 'Views'}</th></tr></thead>
           <tbody>
             {#each list as row (row.key)}
               <tr>
                 <td class="keycell">
-                  <div class="bar" style="width:{((col === 'bot' ? row.requests : row.visitors) / (col === 'bot' ? Math.max(1, ...list.map((r) => r.requests)) : max)) * 100}%"></div>
+                  <div class="bar" style="width:{((perRequest ? row.requests : row.visitors) / max) * 100}%"></div>
                   {#if col in matchFields && row.key !== null && !(col in matches)}
                     <button class="link key" title="Show only this" onclick={() => pick(col, row.key)}>{nameOf(col, row)}</button>
                   {:else}
@@ -533,7 +546,7 @@
                   {/if}
                 </td>
                 <td class="right num nowrap">{short(row.visitors)}</td>
-                <td class="right num nowrap">{num(col === 'bot' ? row.requests : row.pageViews)}</td>
+                <td class="right num nowrap">{num(perRequest ? row.requests : row.pageViews)}</td>
               </tr>
             {/each}
           </tbody>
@@ -608,6 +621,7 @@
     {@render visitPanel('Entry pages', vdata.entries, true)}
     {@render visitPanel('Exit pages', vdata.exits, false)}
     {#if who !== 'bots'}{@render panel('Bots and scripts', 'bot', vdata.bots, 'requests, all kinds')}{/if}
+    {#if known(vdata.blocked).length}{@render panel('Stopped by bot protection', 'blocked', vdata.blocked, 'requests, why', true)}{/if}
   </div>
 {/if}
 

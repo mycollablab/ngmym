@@ -298,6 +298,7 @@ func appendRow(a *duckdb.Appender, r *Row) error {
 		opt(r.RefDomain), opt(r.Source), opt(r.UTMSource), opt(r.UTMMedium), opt(r.UTMCampaign), opt(r.Lang),
 		opt(r.Country), opt(r.Region), opt(r.City), nonZero(r.ASN), opt(r.ASOrg),
 		flag(r.Datacenter, r.Enriched&EnrichedGeo != 0 && r.ASN != 0), r.Enriched,
+		opt(r.Blocked),
 	)
 }
 
@@ -349,12 +350,13 @@ func (w *Writer) loadCatalog(ctx context.Context, db *DB) error {
 }
 
 // upgradePartitions adds the enrichment columns to partitions created by an
-// older version. Their rows are filled in by the Backfill.
+// older version. Their rows are filled in by the Backfill. A partition is
+// old when it lacks the newest column.
 func (w *Writer) upgradePartitions(ctx context.Context, db *DB) error {
 	rows, err := db.Read().QueryContext(ctx, `SELECT t.table_name FROM information_schema.tables t
 		WHERE t.table_schema = 'main' AND t.table_name LIKE 'access\_%' ESCAPE '\'
 		AND NOT EXISTS (SELECT 1 FROM information_schema.columns c
-			WHERE c.table_schema = 'main' AND c.table_name = t.table_name AND c.column_name = 'ev')`)
+			WHERE c.table_schema = 'main' AND c.table_name = t.table_name AND c.column_name = 'blocked')`)
 	if err != nil {
 		return fmt.Errorf("find old partitions: %w", err)
 	}

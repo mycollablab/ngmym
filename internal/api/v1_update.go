@@ -27,7 +27,10 @@ type updateView struct {
 	Build     string `json:"build"`   // full or lite
 	Channel   string `json:"channel"` // the channel the installed build came from
 	Supported bool   `json:"supported"`
-	Reason    string `json:"reason,omitempty"` // why it cannot be done from here
+	// Packaged: installed with apt. Upgrades then go through apt and only
+	// numbered releases are on offer.
+	Packaged bool   `json:"packaged"`
+	Reason   string `json:"reason,omitempty"` // why it cannot be done from here
 	// What GitHub offers, per channel; empty until a check was made.
 	Offers  map[string]updateOffer `json:"offers"`
 	Checked int64                  `json:"checked"`
@@ -70,6 +73,7 @@ func (s *server) registerUpdate() {
 			v.Build = "lite"
 		}
 		v.Supported, v.Reason = upgrade.Supported(r.Context())
+		v.Packaged = upgrade.Packaged()
 		if check {
 			var at time.Time
 			v.Offers, at = cache.get(r.Context(), s.Version, force, s.Now())
@@ -100,6 +104,10 @@ func (s *server) registerUpdate() {
 		}
 		if !upgrade.ValidChannel(in.Channel) {
 			writeError(w, http.StatusBadRequest, "channel must be stable or edge")
+			return
+		}
+		if upgrade.Packaged() && in.Channel != upgrade.Stable {
+			writeError(w, http.StatusConflict, upgrade.ErrPackagedEdge.Error())
 			return
 		}
 		if ok, why := upgrade.Supported(r.Context()); !ok {

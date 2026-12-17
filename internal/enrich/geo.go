@@ -1,6 +1,7 @@
 package enrich
 
 import (
+	"errors"
 	"net/netip"
 	"strings"
 	"sync/atomic"
@@ -23,6 +24,49 @@ type Place struct {
 // newer database is downloaded; lookups never wait for that.
 type GeoDB struct {
 	cur atomic.Pointer[geoReaders]
+	gen atomic.Uint64 // counts swaps, so users of the data notice a new database
+}
+
+// Generation changes whenever a different database is installed.
+func (g *GeoDB) Generation() uint64 {
+	if g == nil {
+		return 0
+	}
+	return g.gen.Load()
+}
+
+// CountryNetworks calls fn, in address order, for every network of the
+// location database whose country is in want. It reads the whole database,
+// so it takes a while: callers keep the result.
+func (g *GeoDB) CountryNetworks(want map[string]bool, fn func(p netip.Prefix, country string)) error {
+	if g == nil {
+		return errors.New("no location database is loaded")
+	}
+	cur := g.cur.Load()
+	if cur == nil {
+		return errors.New("no location database is loaded")
+	}
+	// Networks share data records: decode each record once.
+	byOffset := map[uintptr]string{}
+	for res := range cur.location.Networks() {
+		if err := res.Err(); err != nil {
+			return err
+		}
+		off := res.Offset()
+		cc, seen := byOffset[off]
+		if !seen {
+			var iso string
+			if err := res.DecodePath(&iso, "country", "iso_code"); err != nil {
+				return err
+			}
+			cc = strings.ToUpper(iso)
+			byOffset[off] = cc
+		}
+		if want[cc] {
+			fn(res.Prefix(), cc)
+		}
+	}
+	return nil
 }
 
 type geoReaders struct {
@@ -41,6 +85,7 @@ func (g *GeoDB) Swap(location, asn *maxminddb.Reader) {
 		next = &geoReaders{location: location, asn: asn}
 	}
 	old := g.cur.Swap(next)
+	g.gen.Add(1)
 	if old != nil {
 		time.AfterFunc(time.Minute, func() {
 			old.location.Close()

@@ -59,6 +59,8 @@ input Filter {
   utmMedium: String
   utmCampaign: String
   lang: String
+  "Only requests bot protection stopped for this reason (see Dimension BLOCKED)."
+  blocked: String
 }
 
 "HUMANS: neither a bot by its User-Agent nor from a hosting or cloud network. BOTS: the rest."
@@ -82,6 +84,8 @@ enum Metric {
 enum Dimension {
   PATH HOST CLIENT_IP USER_AGENT REFERER UPSTREAM_ADDR PROXY_HOST
   BROWSER BROWSER_VERSION OS DEVICE COUNTRY REGION CITY ASN REF_DOMAIN SOURCE UTM_SOURCE UTM_MEDIUM UTM_CAMPAIGN LANG
+  "why bot protection stopped the request: banned, fake_crawler, country, probe, bot:<category> or challenge"
+  BLOCKED
 }
 
 type Summary {
@@ -263,6 +267,7 @@ type gqlFilter struct {
 	Asn                                                  *int32
 	RefDomain, Source, UtmSource, UtmMedium, UtmCampaign *string
 	Lang                                                 *string
+	Blocked                                              *string
 }
 
 type gqlSummary struct {
@@ -409,6 +414,7 @@ func gqlRun[T any](r *gqlRoot, ctx context.Context, name string, f *gqlFilter, e
 		set("utm_medium", f.UtmMedium)
 		set("utm_campaign", f.UtmCampaign)
 		set("lang", f.Lang)
+		set("blocked", f.Blocked)
 		if f.Asn != nil {
 			v.Set("asn", strconv.Itoa(int(*f.Asn)))
 		}

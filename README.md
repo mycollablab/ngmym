@@ -90,10 +90,13 @@ glibc 2.38 or newer: Ubuntu 24.04, Debian 13 or later. `ngmym-lite` has no
 library dependencies and installs anywhere. The two replace each other.
 
 With the package, apt does the upgrades: `sudo apt upgrade` installs the new
-binary and runs its installer without questions, exactly as an upgrade from
-the web interface does, so settings are kept and the service restarts on the
-new version. The upgrade button in Settings and `ngmym
-upgrade` say so instead of replacing the file apt owns. `sudo apt remove
+binary and runs its installer without questions, so settings are kept and the
+service restarts on the new version. The upgrade button in Settings and `sudo
+ngmym upgrade` work too: they ask apt for the newest release of the package
+(never replacing the file apt owns), then upgrade nginx and its modules with
+apt as far as your package sources allow (`apt-mark hold nginx` keeps it
+where it is). An nginx failure leaves ngmym upgraded and is reported. The
+apt repository carries releases only, not the builds before release. `sudo apt remove
 ngmym` runs `ngmym uninstall` first (the data stays); `sudo apt purge ngmym`
 also deletes the data. A server set up with `get.sh` switches over by adding the
 repository and installing the package: its installer moves the service to
@@ -143,6 +146,11 @@ sets up. To build from source, see [Building](#building).
   one at day 30. Other ACME certificate authorities and DNS providers
   can be added without rebuilding; see `deploy/plugins/README.md`.
 - **Access lists:** restrict a host by visitor address, by login, or both.
+- **Bot protection** per proxy host, enforced by nginx: allow, rate limit or
+  block bots by type (AI crawlers, SEO crawlers, scanners, ...), block fake
+  search engine and AI crawlers, drop vulnerability probes, ban addresses
+  that misbehave, allow or block countries, and an optional browser
+  challenge.
 - **Custom error pages** for any 4xx or 5xx status.
 - **Live state per proxy host:** up, failing or down, judged from the last 20
   requests the host received (502 and 504 answers mean the backend did not

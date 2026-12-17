@@ -26,6 +26,7 @@ import (
 	"github.com/mycollablab/ngmym/internal/analytics"
 	"github.com/mycollablab/ngmym/internal/api"
 	"github.com/mycollablab/ngmym/internal/auth"
+	"github.com/mycollablab/ngmym/internal/bots"
 	"github.com/mycollablab/ngmym/internal/cluster"
 	"github.com/mycollablab/ngmym/internal/config"
 	"github.com/mycollablab/ngmym/internal/enrich"
@@ -90,6 +91,27 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 		return err
 	}
 
+	// Bot protection: lists for nginx, automatic bans from the access log,
+	// the challenge page. It reloads nginx through the Applier, made below.
+	var applier *nginx.Applier
+	var botMgr *bots.Manager
+	newBots := func(geo *enrich.GeoDB) {
+		if cfg.Nginx.Disable {
+			return
+		}
+		botMgr = bots.New(bots.Options{ConfDir: cfg.Nginx.ConfDir, DataDir: cfg.DataDir, Geo: geo, Log: log,
+			Reload: func(ctx context.Context) error {
+				if applier == nil {
+					return nil
+				}
+				res, err := applier.Reload(ctx)
+				if err == nil && !res.OK() {
+					err = errors.New(res.Error)
+				}
+				return err
+			}})
+	}
+
 	stopIngest := func() {}
 	var visitors *enrich.Service
 	var analyticsDB *analytics.DB
@@ -114,8 +136,14 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 		analyticsDB = db
 		// Browser, device, source, location: worked out as lines arrive.
 		visitors = enrich.NewService(cfg.DataDir, st, box, log)
+		newBots(visitors.Enricher.Geo)
+		var observe func(*analytics.Row)
+		if botMgr != nil {
+			observe = botMgr.Observe
+		}
 		pipeline, err := ingest.Listen(ingest.Options{
 			Enrich:       visitors.Enricher.Worker,
+			Observe:      observe,
 			SocketPath:   cfg.AccessSocket(),
 			SocketGroup:  cfg.SocketGroup,
 			RcvBuf:       cfg.Ingest.RcvBuf,
@@ -155,6 +183,10 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 		writerStats, ingestStats = writer.Stats, pipeline.Stats
 	}
 
+	if botMgr == nil {
+		newBots(nil) // analytics are off: no automatic bans, no country data
+	}
+
 	g, gctx := errgroup.WithContext(ctx)
 
 	certsDir := ""
@@ -163,11 +195,10 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 	}
 	node := cluster.New(cluster.Options{Store: st, Box: box, KeyPath: keyPath, ConfDir: certsDir, Software: version, Log: log})
 
-	var applier *nginx.Applier
 	var certs *acme.Manager
 	var svc *nginx.Service
 	if !cfg.Nginx.Disable {
-		applier, svc, err = startNginx(gctx, g, cfg, st, log, off != "")
+		applier, svc, err = startNginx(gctx, g, cfg, st, log, off != "", botMgr.Prepare)
 		if err != nil {
 			stopIngest()
 			return err
@@ -193,6 +224,29 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 		})
 	}
 	g.Go(func() error { return node.Run(gctx) })
+	if botMgr != nil && applier != nil {
+		g.Go(func() error { return botMgr.Run(gctx) })
+		// nginx passes challenge requests to ngmym through this socket.
+		sock := filepath.Join(cfg.RunDir, "bots.sock")
+		bln, err := acme.ListenUnix(sock, cfg.SocketGroup)
+		if err != nil {
+			stopIngest()
+			return fmt.Errorf("bot challenge socket: %w", err)
+		}
+		challenge := &http.Server{Handler: botMgr.ChallengeHandler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute}
+		g.Go(func() error {
+			defer os.Remove(sock)
+			if err := challenge.Serve(bln); !errors.Is(err, http.ErrServerClosed) {
+				return fmt.Errorf("bot challenge socket: %w", err)
+			}
+			return nil
+		})
+		g.Go(func() error {
+			<-gctx.Done()
+			challenge.Close()
+			return nil
+		})
+	}
 
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
@@ -219,6 +273,7 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 			Querier:        querier,
 			AnalyticsOff:   off,
 			Visitors:       visitors,
+			Bots:           botMgr,
 			WriterStats:    writerStats,
 			IngestStats:    ingestStats,
 			Retention:      retention,
@@ -331,7 +386,8 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 
 // startNginx prepares the configuration tree and starts the Applier, and
 // nginx itself when ngmym supervises it.
-func startNginx(ctx context.Context, g *errgroup.Group, cfg config.Config, st *store.Store, log *slog.Logger, noAnalytics bool) (*nginx.Applier, *nginx.Service, error) {
+func startNginx(ctx context.Context, g *errgroup.Group, cfg config.Config, st *store.Store, log *slog.Logger, noAnalytics bool,
+	prepare func(context.Context, store.Config) bool) (*nginx.Applier, *nginx.Service, error) {
 	n := cfg.Nginx
 	if err := nginx.PrepareDirs(n.ConfDir); err != nil {
 		return nil, nil, fmt.Errorf("nginx conf dir: %w", err)
@@ -347,6 +403,7 @@ func startNginx(ctx context.Context, g *errgroup.Group, cfg config.Config, st *s
 		Runner:    nginx.Runner{TestCmd: n.TestCmd, ReloadCmd: n.ReloadCmd},
 		BackupDir: cfg.BackupDir(),
 		ErrorLog:  n.ErrorLog,
+		Prepare:   prepare,
 	}, log)
 	// The admin interface needs its self-signed certificate before the
 	// first render, and a fresh one when it nears expiry or the machine's

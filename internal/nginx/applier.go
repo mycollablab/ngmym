@@ -67,6 +67,11 @@ type ApplierOptions struct {
 	Debounce     time.Duration
 	ProbeTimeout time.Duration
 	Keep         int // generations to keep
+	// Prepare, when set, sees the configuration before each apply renders
+	// it and writes what lives beside the generations (the bot lists). It
+	// reports whether it changed anything nginx reads, so that nginx is
+	// reloaded even when the configuration itself is unchanged.
+	Prepare func(ctx context.Context, cfg store.Config) bool
 }
 
 type request struct {
@@ -437,6 +442,12 @@ func (a *Applier) applyBatch(ctx context.Context, batch []request) outcome {
 		}
 		return outcome{res: Result{Generation: held, Status: StatusHeld, Error: fmt.Sprintf(
 			"nginx is held at generation %d after a rollback, so saved changes are not going live. Use \"Apply saved configuration\" on the nginx page to go live with what is saved.", held)}}
+	}
+
+	if a.opt.Prepare != nil {
+		if cfg, err := a.src.Snapshot(ctx); err == nil && a.opt.Prepare(ctx, cfg) {
+			wantReload = true
+		}
 	}
 
 	// What nginx is asked to load: everything, unless this very

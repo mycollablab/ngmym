@@ -300,7 +300,7 @@ func (in *installer) printPlan(useSystemd bool) {
 	f, o := in.f, in.opt
 	in.say("\nPlan:")
 	if in.packaged {
-		in.say("  - run the binary installed by the apt package (%s); apt upgrades it", in.bin)
+		in.say("  - run the binary installed by the apt package (%s); apt upgrades it, from the shell or from the web interface", in.bin)
 		if fileExists(binaryPath) {
 			in.say("  - remove %s if an earlier installation without the package put it there", binaryPath)
 		}
@@ -354,7 +354,9 @@ func (in *installer) printPlan(useSystemd bool) {
 	}
 	if o.RunAs == serviceUser {
 		in.say("  - allow user %q to test, reload, start and stop nginx through sudo (%s), to read its logs,", serviceUser, sudoersPath)
-		if !in.packaged {
+		if in.packaged {
+			in.say("    and to upgrade the ngmym package through apt when an administrator asks for one")
+		} else {
 			in.say("    and to start an upgrade of ngmym from its GitHub releases when an administrator asks for one")
 		}
 	}
@@ -934,7 +936,7 @@ func (in *installer) stepSudoers() error {
 	}
 	what := "# and start an upgrade of itself from its GitHub releases.\n"
 	if in.packaged {
-		what = "# (apt upgrades ngmym itself, so there is no upgrade rule).\n"
+		what = "# and start an upgrade of its package through apt.\n"
 	}
 	body := "# Managed by ngmym install. Lets the ngmym service test, reload, start and stop nginx,\n" +
 		what +
@@ -1205,8 +1207,8 @@ func (in *installer) sudoCommands() []string {
 	}
 	// Starting an upgrade from the web interface. The arguments are fixed:
 	// the helper downloads from the project's releases only.
-	if in.f.Systemd && !in.packaged {
-		out = append(out, upgrade.SudoCommands()...)
+	if in.f.Systemd {
+		out = append(out, upgrade.SudoCommands(in.packaged)...)
 	}
 	sort.Strings(out)
 	return out

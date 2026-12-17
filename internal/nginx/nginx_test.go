@@ -14,6 +14,7 @@ import (
 	"io"
 	"log/slog"
 	"math/big"
+	mrand "math/rand/v2"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -36,14 +37,24 @@ import (
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 
+// freePort returns a port nobody listens on, for nginx to bind later. It is
+// taken below the kernel's ephemeral range (32768 and up on Linux): a port
+// the kernel handed out and took back could go to another test's outgoing
+// connection before nginx binds it, and nginx would then fail to start or
+// reload.
 func freePort(t *testing.T) int {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for range 200 {
+		port := 20000 + mrand.IntN(12000)
+		l, err := net.Listen("tcp", ":"+strconv.Itoa(port)) // nginx listens on all addresses
+		if err != nil {
+			continue
+		}
+		l.Close()
+		return port
 	}
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port
+	t.Fatal("no free port below the ephemeral range")
+	return 0
 }
 
 // env is a private nginx instance running as the current user on high

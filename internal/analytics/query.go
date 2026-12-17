@@ -35,6 +35,7 @@ type Match struct{ Column, Value string }
 var MatchColumns = map[string]bool{
 	"browser": true, "os": true, "device": true, "country": true, "region": true, "city": true, "asn": true,
 	"ref_domain": true, "source": true, "utm_source": true, "utm_medium": true, "utm_campaign": true, "lang": true,
+	"blocked": true,
 }
 
 const (
@@ -422,6 +423,8 @@ var dimExprs = map[string]string{
 	"utm_medium":      "utm_medium",
 	"utm_campaign":    "utm_campaign",
 	"lang":            "lang",
+	// Why bot protection stopped a request; empty for the requests it let through.
+	"blocked": "blocked",
 }
 
 // dimLabels give some dimensions a readable label beside the key.

@@ -5,6 +5,7 @@ server {
 
     # Analytics counts redirection and 404 hosts under host 0.
     set $ngmym_host_id 0;
+    set $ngmym_block "";
     access_log {{.P.Syslog}};
     include {{.P.Live}}/errors.conf;
 

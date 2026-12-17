@@ -604,9 +604,6 @@ func runUpgrade(ctx context.Context, args []string) error {
 		if !upgrade.ValidChannel(channel) {
 			return usageError(use)
 		}
-		if upgrade.Packaged() {
-			return errors.New(upgrade.PackagedHint)
-		}
 		if args[0] == "--detached" {
 			return upgrade.Detach(ctx, channel)
 		}
@@ -614,7 +611,7 @@ func runUpgrade(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		return upgrade.Run(ctx, upgrade.Options{Channel: channel, Current: version, Lite: !analytics.Available, DataDir: cfg.DataDir, Out: os.Stdout})
+		return upgrade.Run(ctx, upgrade.Options{Channel: channel, Current: version, Lite: !analytics.Available, DataDir: cfg.DataDir, NginxBin: cfg.Nginx.Bin, Out: os.Stdout})
 	}
 	var channel string
 	var check bool
@@ -636,7 +633,7 @@ func runUpgrade(ctx context.Context, args []string) error {
 		fmt.Printf("installed: %s\n%-9s  %s\n", version, channel+":", rel.Version)
 		if upgrade.Newer(version, rel) {
 			if upgrade.Packaged() {
-				fmt.Println("An upgrade is available: sudo apt update && sudo apt upgrade")
+				fmt.Println("An upgrade is available: sudo apt update && sudo apt upgrade (or sudo ngmym upgrade)")
 			} else {
 				fmt.Println("An upgrade is available: sudo ngmym upgrade --channel " + channel)
 			}
@@ -645,11 +642,11 @@ func runUpgrade(ctx context.Context, args []string) error {
 		}
 		return nil
 	}
-	if upgrade.Packaged() {
-		return errors.New(upgrade.PackagedHint)
+	if upgrade.Packaged() && channel != upgrade.Stable {
+		return upgrade.ErrPackagedEdge
 	}
 	if os.Geteuid() != 0 {
 		return errors.New("ngmym upgrade must run as root (try: sudo ngmym upgrade)")
 	}
-	return upgrade.Run(ctx, upgrade.Options{Channel: channel, Current: version, Lite: !analytics.Available, DataDir: cfg.DataDir, Out: os.Stdout})
+	return upgrade.Run(ctx, upgrade.Options{Channel: channel, Current: version, Lite: !analytics.Available, DataDir: cfg.DataDir, NginxBin: cfg.Nginx.Bin, Out: os.Stdout})
 }

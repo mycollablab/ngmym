@@ -1,6 +1,12 @@
 // Package upgrade replaces the installed ngmym with a newer build from the
 // project's GitHub releases.
 //
+// A server installed with the Debian/Ubuntu package is upgraded through apt
+// instead (see runApt): dpkg owns /usr/bin/ngmym, so the helper asks apt for
+// the new version of the package rather than replacing the file, and then
+// upgrades nginx with apt too (nginx.go). "sudo apt upgrade" works just as
+// well; both end in the package's own scripts.
+//
 // The service itself cannot do that: it does not run as root and cannot
 // survive its own restart. So the work is done by "ngmym upgrade", run as
 // root in a systemd unit of its own. The service may start it through one
@@ -55,6 +61,18 @@ var (
 	apiBase      = "https://api.github.com"
 	downloadBase = "https://github.com"
 	client       = &http.Client{Timeout: 10 * time.Minute}
+	// nginxUpgrade runs after a successful ngmym upgrade (see nginx.go).
+	nginxUpgrade = upgradeNginx
+	// packaged says whether the running binary is the apt package's.
+	packaged = func() bool { return running() == PackagedPath }
+	// runCmd runs a command for the apt path and returns its output.
+	runCmd = func(ctx context.Context, env []string, name string, args ...string) (string, error) {
+		cmd := exec.CommandContext(ctx, name, args...)
+		cmd.Env = append(os.Environ(), env...)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	aptSources = "/etc/apt/sources.list.d"
 )
 
 // Channels: numbered releases, or the newest build of main.
@@ -244,12 +262,16 @@ func Download(ctx context.Context, r Release, lite bool, dir string) (string, er
 
 // Status is what the helper reports while it works and when it is done.
 type Status struct {
-	State    string `json:"state"` // running, done, failed
-	Channel  string `json:"channel"`
-	From     string `json:"from"`
-	To       string `json:"to,omitempty"`
-	Step     string `json:"step,omitempty"`
-	Error    string `json:"error,omitempty"`
+	State   string `json:"state"` // running, done, failed
+	Channel string `json:"channel"`
+	From    string `json:"from"`
+	To      string `json:"to,omitempty"`
+	Step    string `json:"step,omitempty"`
+	Error   string `json:"error,omitempty"`
+	// Nginx says what happened to nginx after ngmym was upgraded; Warning
+	// is set when that failed (ngmym is upgraded all the same).
+	Nginx    string `json:"nginx,omitempty"`
+	Warning  string `json:"warning,omitempty"`
 	Started  int64  `json:"started"`
 	Finished int64  `json:"finished,omitempty"`
 }
@@ -282,7 +304,10 @@ type Options struct {
 	Current string // the running version
 	Lite    bool
 	DataDir string
-	Out     io.Writer
+	// NginxBin is the nginx ngmym manages (config nginx.bin). On an apt
+	// installation it is upgraded with apt after ngmym, when apt owns it.
+	NginxBin string
+	Out      io.Writer
 	// Install puts the downloaded binary in place. The default runs the new
 	// binary's own "install --yes". Tests replace it.
 	Install func(ctx context.Context, newBinary string) (string, error)
@@ -304,6 +329,9 @@ func Run(ctx context.Context, o Options) error {
 	}
 	if o.Out == nil {
 		o.Out = io.Discard
+	}
+	if packaged() {
+		return runApt(ctx, o)
 	}
 	st := Status{State: "running", Channel: o.Channel, From: o.Current, Started: time.Now().Unix()}
 	step := func(format string, a ...any) {
@@ -419,6 +447,9 @@ func restore(ctx context.Context, previous string) error {
 	return restartService(rctx)
 }
 
+// ErrPackagedEdge: the apt repository only carries numbered releases.
+var ErrPackagedEdge = errors.New("ngmym was installed with apt, and the apt repository only carries numbered releases: choose Releases")
+
 // Detach starts the helper in a systemd unit of its own, so that restarting
 // the ngmym service does not take the upgrade down with it. It returns as
 // soon as the unit is started.
@@ -427,11 +458,14 @@ func Detach(ctx context.Context, channel string) error {
 	if !ok {
 		return errors.New("unknown channel")
 	}
+	if packaged() && channel != Stable {
+		return ErrPackagedEdge
+	}
 	if os.Geteuid() != 0 {
 		return errors.New("must run as root")
 	}
 	out, err := exec.CommandContext(ctx, "systemd-run", "--unit="+Unit, "--collect", "--quiet",
-		"--description=ngmym upgrade", BinaryPath, "upgrade", "--worker", channel).CombinedOutput()
+		"--description=ngmym upgrade", self(), "upgrade", "--worker", channel).CombinedOutput()
 	if err != nil {
 		if strings.Contains(string(out), "already") {
 			return errors.New("an upgrade is already running")
@@ -442,37 +476,55 @@ func Detach(ctx context.Context, channel string) error {
 }
 
 // SudoCommands are the exact commands the service account may run as root
-// to start an upgrade. The channel is the only thing that varies.
-func SudoCommands() []string {
+// to start an upgrade. The channel is the only thing that varies; an apt
+// installation only has numbered releases.
+func SudoCommands(packaged bool) []string {
+	if packaged {
+		return []string{PackagedPath + " upgrade --detached " + Stable}
+	}
 	return []string{BinaryPath + " upgrade --detached " + Edge, BinaryPath + " upgrade --detached " + Stable}
+}
+
+// self is the binary the helper runs as: the apt package's or the
+// installer's.
+func self() string {
+	if packaged() {
+		return PackagedPath
+	}
+	return BinaryPath
 }
 
 // Supported says whether this server can be upgraded from the web
 // interface, and if not, why.
 func Supported(ctx context.Context) (bool, string) {
-	self := running()
-	if self == PackagedPath {
-		return false, PackagedHint
-	}
-	if self != BinaryPath {
+	bin := running()
+	if bin != BinaryPath && bin != PackagedPath {
 		return false, "ngmym was not set up by its installer on this server (it does not run from " + BinaryPath + ")"
 	}
 	if _, err := exec.LookPath("systemd-run"); err != nil {
 		return false, "this server does not use systemd"
+	}
+	if bin == PackagedPath {
+		if _, err := exec.LookPath("apt-get"); err != nil {
+			return false, "apt-get is not available"
+		}
 	}
 	if os.Geteuid() == 0 {
 		return true, ""
 	}
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if err := exec.CommandContext(cctx, "sudo", "-n", "-l", BinaryPath, "upgrade", "--detached", Stable).Run(); err != nil {
+	if err := exec.CommandContext(cctx, "sudo", "-n", "-l", bin, "upgrade", "--detached", Stable).Run(); err != nil {
+		if bin == PackagedPath {
+			return false, "this installation predates upgrades from the web interface. Upgrade once with sudo apt update && sudo apt upgrade; after that it works from here too"
+		}
 		return false, "this installation predates upgrades from the web interface. Upgrade once from the shell (download the new build and run its installer); after that it works from here"
 	}
 	return true, ""
 }
 
-// PackagedHint says how a packaged installation is upgraded.
-const PackagedHint = "ngmym was installed with apt on this server: upgrade it with sudo apt update && sudo apt upgrade"
+// PackagedHint says how a packaged installation is upgraded from the shell.
+const PackagedHint = "ngmym was installed with apt on this server: upgrade it with sudo apt update && sudo apt upgrade (or sudo ngmym upgrade, which does the same)"
 
 // running is the path of the running binary, symlinks resolved, or "".
 func running() string {
@@ -488,7 +540,7 @@ func running() string {
 
 // Packaged says whether the running binary is the one the apt package
 // installed.
-func Packaged() bool { return running() == PackagedPath }
+func Packaged() bool { return packaged() }
 
 // Start asks for an upgrade from inside the service: directly as root, or
 // through the sudo rule.
@@ -497,9 +549,12 @@ func Start(ctx context.Context, channel string) error {
 	if !ok {
 		return errors.New("unknown channel")
 	}
-	name, args := BinaryPath, []string{"upgrade", "--detached", channel}
+	if packaged() && channel != Stable {
+		return ErrPackagedEdge
+	}
+	name, args := self(), []string{"upgrade", "--detached", channel}
 	if os.Geteuid() != 0 {
-		name, args = "sudo", append([]string{"-n", BinaryPath}, args...)
+		name, args = "sudo", append([]string{"-n", self()}, args...)
 	}
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -511,4 +566,148 @@ func Start(ctx context.Context, channel string) error {
 		return errors.New(msg)
 	}
 	return nil
+}
+
+// ---- the apt path ----
+
+// aptRepo identifies the project's apt repository in a sources file.
+const aptRepo = "mycollablab.github.io/ngmym"
+
+// runApt upgrades an installation made with the Debian/Ubuntu package: it
+// refreshes the project's apt source, installs exactly the newest release
+// with apt, and checks that the new binary runs. The package's postinst runs
+// the new installer and restarts the service, as for "sudo apt upgrade". If
+// apt fails, dpkg keeps the installed version.
+func runApt(ctx context.Context, o Options) error {
+	st := Status{State: "running", Channel: o.Channel, From: o.Current, Started: time.Now().Unix()}
+	step := func(format string, a ...any) {
+		st.Step = fmt.Sprintf(format, a...)
+		fmt.Fprintln(o.Out, st.Step)
+		writeStatus(o.DataDir, st)
+	}
+	fail := func(err error) error {
+		st.State, st.Error, st.Finished = "failed", err.Error(), time.Now().Unix()
+		writeStatus(o.DataDir, st)
+		return err
+	}
+	if o.Channel != Stable {
+		return fail(ErrPackagedEdge)
+	}
+
+	step("Asking GitHub for the newest release")
+	rel, err := Latest(ctx, Stable)
+	if err != nil {
+		return fail(err)
+	}
+	st.To = rel.Version
+	if rel.Version == o.Current {
+		st.State, st.Step, st.Finished = "done", "Already on "+rel.Version, time.Now().Unix()
+		fmt.Fprintln(o.Out, st.Step)
+		writeStatus(o.DataDir, st)
+		return nil
+	}
+
+	// Which package owns the binary: ngmym or ngmym-lite.
+	out, err := runCmd(ctx, nil, "dpkg-query", "-S", PackagedPath)
+	pkg, _, _ := strings.Cut(strings.TrimSpace(out), ":")
+	if err != nil || (pkg != "ngmym" && pkg != "ngmym-lite") {
+		return fail(fmt.Errorf("could not tell which package installed %s: %v %s", PackagedPath, err, tail(out, 300)))
+	}
+
+	// Refresh only the project's source when it can be found: a broken
+	// third-party repository must not stop this upgrade.
+	step("Asking the apt repository for %s", rel.Version)
+	// Wait for the dpkg lock rather than fail while unattended-upgrades runs.
+	lock := []string{"-o", "DPkg::Lock::Timeout=120"}
+	args := append([]string{"update", "-q"}, lock...)
+	if src := findAptSource(); src != "" {
+		args = append(args, "-o", "Dir::Etc::sourcelist="+src, "-o", "Dir::Etc::sourceparts=-", "-o", "APT::Get::List-Cleanup=0")
+	}
+	uctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	out, err = runCmd(uctx, []string{"LC_ALL=C"}, "apt-get", args...)
+	cancel()
+	if err != nil {
+		return fail(fmt.Errorf("apt-get update failed: %v. %s", err, tail(out, 1200)))
+	}
+
+	// The exact version: never something else apt happens to offer.
+	debver := strings.TrimPrefix(rel.Version, "v")
+	step("Installing %s with apt and restarting ngmym", rel.Version)
+	ictx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	install := append([]string{"install", "-y", "-q", "--only-upgrade"}, lock...)
+	install = append(install, "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold", pkg+"="+debver)
+	out, err = runCmd(ictx, []string{"DEBIAN_FRONTEND=noninteractive", "LC_ALL=C"}, "apt-get", install...)
+	cancel()
+	fmt.Fprintln(o.Out, out)
+	installOut := out
+	if err != nil {
+		if strings.Contains(out, "was not found") {
+			return fail(fmt.Errorf("the apt repository does not offer %s yet; it is updated a few minutes after a release. Try again later. Nothing was changed", rel.Version))
+		}
+		return fail(fmt.Errorf("apt could not install %s: %v. %s\nUntil this is fixed, %s keeps running", rel.Version, err, tail(out, 1200), o.Current))
+	}
+
+	vctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	out, err = runCmd(vctx, nil, PackagedPath, "version")
+	cancel()
+	if got := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(out), "ngmym")); err != nil || got != rel.Version {
+		return fail(fmt.Errorf("apt finished, but %s reports %q instead of %s: %v", PackagedPath, got, rel.Version, err))
+	}
+	// The package's postinst runs the new installer but never fails apt
+	// (the sites keep serving); look for its message instead.
+	if i := strings.Index(installOut, "FAILED:"); i >= 0 || strings.Contains(installOut, "setting up the new version failed") {
+		detail := ""
+		if i >= 0 {
+			detail, _, _ = strings.Cut(installOut[i:], "\n")
+			detail = " (" + strings.TrimSpace(detail) + ")"
+		}
+		st.Warning = fmt.Sprintf("%s is installed, but setting it up failed%s; ngmym runs with its previous settings. Fix the cause and run: sudo ngmym install", rel.Version, detail)
+		fmt.Fprintln(o.Out, st.Warning)
+	}
+	withNginx(ctx, &st, o, step)
+	st.State, st.Step, st.Finished = "done", "Now running "+rel.Version, time.Now().Unix()
+	fmt.Fprintln(o.Out, st.Step)
+	writeStatus(o.DataDir, st)
+	return nil
+}
+
+// findAptSource returns the sources file that names the project's apt
+// repository, or "".
+func findAptSource() string {
+	entries, err := os.ReadDir(aptSources)
+	if err != nil {
+		return ""
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !(strings.HasSuffix(name, ".list") || strings.HasSuffix(name, ".sources")) {
+			continue
+		}
+		path := filepath.Join(aptSources, name)
+		if b, err := os.ReadFile(path); err == nil && strings.Contains(string(b), aptRepo) {
+			// Dir::Etc::sourcelist takes one-line-style files only.
+			if strings.HasSuffix(name, ".list") {
+				return path
+			}
+		}
+	}
+	return ""
+}
+
+// withNginx upgrades nginx after ngmym and records the outcome.
+func withNginx(ctx context.Context, st *Status, o Options, step func(string, ...any)) {
+	note, err := nginxUpgrade(ctx, o.NginxBin, step)
+	if err != nil {
+		w := "ngmym was upgraded, but nginx was not: " + err.Error()
+		if st.Warning != "" {
+			w = st.Warning + "\n" + w
+		}
+		st.Warning = w
+		fmt.Fprintln(o.Out, w)
+		return
+	}
+	st.Nginx = note
+	if note != "" {
+		fmt.Fprintln(o.Out, note)
+	}
 }

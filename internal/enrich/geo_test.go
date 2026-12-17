@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -200,5 +201,39 @@ func TestUpdaterMaxMind(t *testing.T) {
 	}
 	if p, _ := u.DB.Lookup("198.51.100.1"); p.City != "Portland" || p.ASN != 16509 {
 		t.Fatalf("lookup: %+v", p)
+	}
+}
+
+func TestCountryNetworks(t *testing.T) {
+	db := buildMMDB(t, "GeoLite2-City", map[string]map[string]any{
+		"203.0.113.0/25":   cityRecord("DE", "Berlin", "Berlin"),
+		"203.0.113.128/25": cityRecord("DE", "Bayern", "Munich"),
+		"198.51.100.0/24":  cityRecord("US", "Virginia", "Ashburn"),
+		"192.0.2.0/24":     cityRecord("FR", "", "Paris"),
+	})
+	path := filepath.Join(t.TempDir(), "c.mmdb")
+	os.WriteFile(path, db, 0o600)
+	lr, err := openDB(path, "City")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := &GeoDB{}
+	if err := g.CountryNetworks(map[string]bool{"DE": true}, func(netip.Prefix, string) {}); err == nil {
+		t.Fatal("no error without a database")
+	}
+	gen := g.Generation()
+	g.Swap(lr, nil)
+	if g.Generation() == gen {
+		t.Fatal("the generation did not change with a new database")
+	}
+	var got []string
+	if err := g.CountryNetworks(map[string]bool{"DE": true, "FR": true}, func(p netip.Prefix, cc string) {
+		got = append(got, p.String()+" "+cc)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"192.0.2.0/24 FR", "203.0.113.0/25 DE", "203.0.113.128/25 DE"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }
