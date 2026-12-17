@@ -194,6 +194,14 @@ func (s *server) saveHost(w http.ResponseWriter, r *http.Request, id *identity, 
 		}
 		h.Options.CacheEpoch = old.Options.CacheEpoch
 	}
+	// The challenge cookie is signed with a key every node shares; make it
+	// before the first host that needs it is rendered.
+	if b := h.Options.Bots; b != nil && b.ChallengeOn() {
+		if _, err := s.Store.EnsureBotSecret(r.Context()); err != nil {
+			s.fail(w, err)
+			return
+		}
+	}
 	var saved store.ProxyHost
 	var err error
 	action, status := "update", http.StatusOK

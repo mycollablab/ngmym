@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/mail"
 	"net/netip"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -363,6 +364,9 @@ func ProxyHost(h *store.ProxyHost) error {
 	if err := NginxOptions(&h.Options, true); err != nil {
 		return err
 	}
+	if b := h.Options.Bots; b != nil && b.AutoBan && !h.Analytics {
+		return errf("automatic bans learn from this host's requests: turn on \"Record analytics\" for it")
+	}
 	if m := h.Options.LBMethod; m != nil && *m == "ip_hash" {
 		for _, u := range h.Upstreams {
 			if u.Backup {
@@ -629,6 +633,110 @@ func NginxOptions(o *store.NginxOptions, perHost bool) error {
 	}
 	if !perHost {
 		o.CacheEpoch = 0
+		if o.Bots != nil {
+			return errf("bot protection is set per host")
+		}
+	}
+	if o.Bots != nil {
+		if err := BotOptions(o.Bots); err != nil {
+			return err
+		}
+		if !o.Bots.Active() {
+			o.Bots = nil
+		}
+	}
+	return nil
+}
+
+var challengePathRE = regexp.MustCompile(`^/[A-Za-z0-9/_.~-]*$`)
+
+// BotOptions checks a host's bot protection and puts it in a canonical
+// form: upper-case country codes without repeats, no empty category actions.
+func BotOptions(b *store.BotOptions) error {
+	cats := map[string]string{}
+	for c, a := range b.Categories {
+		if !store.IsBotCategory(c) {
+			return errf("unknown bot category %q", c)
+		}
+		switch a {
+		case "":
+		case "block", "limit":
+			cats[c] = a
+		default:
+			return errf("a bot category can be let through, limited or blocked, not %q", a)
+		}
+	}
+	b.Categories = nil
+	if len(cats) > 0 {
+		b.Categories = cats
+	}
+	between := func(name string, v, lo, hi int) error {
+		if v != 0 && (v < lo || v > hi) {
+			return errf("%s must be between %d and %d", name, lo, hi)
+		}
+		return nil
+	}
+	for _, err := range []error{
+		between("the bot rate limit (requests per minute)", b.LimitPerMinute, 1, 60000),
+		between("the bot rate limit burst", b.LimitBurst, 1, 10000),
+		between("the ban time (minutes)", b.BanMinutes, 1, 43200),
+		between("the probe hits before a ban", b.BanProbes, 1, 1000),
+		between("the \"not found\" answers per minute before a ban", b.BanNotFound, 1, 100000),
+		between("the \"too many requests\" answers per minute before a ban", b.BanLimited, 1, 100000),
+		between("the challenge validity (hours)", b.ChallengeHours, 1, 720),
+		between("the challenge difficulty (bits)", b.ChallengeBits, 8, 24),
+	} {
+		if err != nil {
+			return err
+		}
+	}
+	switch b.CountryMode {
+	case "", "allow", "block":
+	default:
+		return errf("the country rule must allow or block the listed countries")
+	}
+	seen := map[string]bool{}
+	var countries []string
+	for _, c := range b.Countries {
+		c = strings.ToUpper(strings.TrimSpace(c))
+		if len(c) != 2 || c[0] < 'A' || c[0] > 'Z' || c[1] < 'A' || c[1] > 'Z' {
+			return errf("%q is not a two-letter country code", c)
+		}
+		if !seen[c] {
+			seen[c] = true
+			countries = append(countries, c)
+		}
+	}
+	sort.Strings(countries)
+	b.Countries = countries
+	if b.CountryMode != "" && len(b.Countries) == 0 {
+		return errf("list at least one country for the country rule")
+	}
+	switch b.Challenge {
+	case "", "all", "paths":
+	default:
+		return errf("the challenge applies to all requests or to listed paths")
+	}
+	if len(b.ChallengePaths) > 50 {
+		return errf("at most 50 challenge paths")
+	}
+	var paths []string
+	for _, p := range b.ChallengePaths {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		if !challengePathRE.MatchString(p) || len(p) > 200 {
+			return errf("challenge path %q must start with / and contain only letters, digits and / _ . ~ -", p)
+		}
+		if strings.HasPrefix(p, "/.well-known") {
+			return errf("paths under /.well-known cannot be challenged")
+		}
+		paths = append(paths, p)
+	}
+	b.ChallengePaths = paths
+	if b.Challenge == "paths" && len(paths) == 0 {
+		return errf("list at least one path to challenge")
 	}
 	return nil
 }

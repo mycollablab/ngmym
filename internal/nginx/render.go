@@ -129,6 +129,8 @@ type hostData struct {
 	Host   store.ProxyHost
 	Access *store.AccessList  // nil when the host is open to everyone
 	Opt    store.NginxOptions // the host's options merged over the defaults
+	// Secret signs bot challenge cookies (store.Config.BotSecret).
+	Secret string
 	// raw holds the directive names the host's custom configuration sets.
 	// A typed option is left out when the custom configuration sets the
 	// same directive: nginx refuses a directive given twice, and what an
@@ -446,7 +448,7 @@ func Render(p Params, cfg store.Config) (Files, error) {
 				files[fmt.Sprintf("static/%d/%s", h.ID, f.Path)] = []byte(f.Body)
 			}
 		}
-		d := hostData{tlsData: p.tls(h.CertificateID, h.HTTP2).global(cfg.Defaults), Host: h, Opt: h.Options.Merge(cfg.Defaults), raw: rawDirectives(h)}
+		d := hostData{tlsData: p.tls(h.CertificateID, h.HTTP2).global(cfg.Defaults), Host: h, Opt: h.Options.Merge(cfg.Defaults), raw: rawDirectives(h), Secret: cfg.BotSecret}
 		if h.AccessListID != nil {
 			d.Access = lists[*h.AccessListID]
 		}
@@ -520,6 +522,10 @@ func Render(p Params, cfg store.Config) (Files, error) {
 	if h := cfg.Defaults.RealIPHeader; h != nil {
 		realIPHeader = *h
 	}
+	bots := ""
+	if anyBots(cfg.ProxyHosts) {
+		bots = botHTTPConf(p.ConfDir)
+	}
 	if err := exec("http.conf", "http.conf.tmpl", struct {
 		Params
 		Live         string
@@ -527,7 +533,8 @@ func Render(p Params, cfg store.Config) (Files, error) {
 		HideVersion  bool
 		RealIPFrom   []string
 		RealIPHeader string
-	}{p, p.Live(), caching, tlsData{}.global(cfg.Defaults).HideVersion, cfg.Defaults.RealIPFrom, realIPHeader}); err != nil {
+		Bots         string
+	}{p, p.Live(), caching, tlsData{}.global(cfg.Defaults).HideVersion, cfg.Defaults.RealIPFrom, realIPHeader, bots}); err != nil {
 		return nil, err
 	}
 	return files, nil

@@ -550,15 +550,20 @@ func TestWizardCanBeInterrupted(t *testing.T) {
 	}
 }
 
-// With the apt package, apt upgrades ngmym: the sudo rule leaves the upgrade
-// helper out, and an old copy in /usr/local/bin that the manifest records is
-// dropped from it (the rollback index follows).
+// With the apt package, apt upgrades ngmym: the sudo rule allows only the
+// packaged helper on the stable channel (which runs apt), and an old copy in
+// /usr/local/bin that the manifest records is dropped from it (the rollback
+// index follows).
 func TestPackagedInstall(t *testing.T) {
 	in := &installer{ctx: context.Background(), f: Facts{Systemd: true, NginxBin: "/usr/sbin/nginx"}, packaged: true, bin: "/usr/bin/ngmym"}
+	var upgrades []string
 	for _, c := range in.sudoCommands() {
 		if strings.Contains(c, "upgrade") {
-			t.Errorf("packaged sudo rule allows %q", c)
+			upgrades = append(upgrades, c)
 		}
+	}
+	if len(upgrades) != 1 || upgrades[0] != "/usr/bin/ngmym upgrade --detached stable" {
+		t.Errorf("packaged sudo rule upgrade commands: %q", upgrades)
 	}
 	in.packaged = false
 	found := false

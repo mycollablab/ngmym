@@ -11,6 +11,7 @@ import (
 	"github.com/valyala/fastjson"
 
 	"github.com/mycollablab/ngmym/internal/analytics"
+	"github.com/mycollablab/ngmym/internal/store"
 )
 
 const (
@@ -90,7 +91,22 @@ func parse(p *fastjson.Parser, line []byte, r *analytics.Row) error {
 	r.CHMobile = dash(intern(v.GetStringBytes("chm")))
 	r.CHPlatform = dash(str(v.GetStringBytes("chp"), 40))
 	r.AcceptLanguage = dash(str(v.GetStringBytes("al"), 100))
+	r.Blocked = blocked(v.GetStringBytes("blk"))
 	return nil
+}
+
+// blocked keeps a bot protection reason only when it is one nginx writes:
+// the field is part of a log line anyone could try to shape.
+func blocked(b []byte) string {
+	switch s := string(b); s {
+	case "banned", "fake_crawler", "country", "probe", "challenge":
+		return s
+	default:
+		if c, ok := strings.CutPrefix(s, "bot:"); ok && store.IsBotCategory(c) {
+			return s
+		}
+	}
+	return ""
 }
 
 func secondsToUS(s float64) uint32 {

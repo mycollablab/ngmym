@@ -17,6 +17,7 @@ import (
 	"github.com/mycollablab/ngmym/internal/acme"
 	"github.com/mycollablab/ngmym/internal/analytics"
 	"github.com/mycollablab/ngmym/internal/auth"
+	"github.com/mycollablab/ngmym/internal/bots"
 	"github.com/mycollablab/ngmym/internal/cluster"
 	"github.com/mycollablab/ngmym/internal/enrich"
 	"github.com/mycollablab/ngmym/internal/ingest"
@@ -44,6 +45,7 @@ type Deps struct {
 	// AnalyticsOff says why this server records no analytics; "" when it does.
 	AnalyticsOff string
 	Visitors     *enrich.Service // visitor analytics settings; nil when analytics are off
+	Bots         *bots.Manager   // bot protection lists and bans; nil when nginx management is disabled
 	WriterStats  func() analytics.WriterStats
 	IngestStats  func() ingest.Stats
 	Retention    func() time.Duration
@@ -81,6 +83,7 @@ func New(d Deps) http.Handler {
 
 	s.registerAuth()
 	s.registerHosts()
+	s.registerBots()
 	s.registerNginx()
 	s.registerCerts()
 	s.registerService()

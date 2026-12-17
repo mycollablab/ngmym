@@ -66,7 +66,36 @@ export interface NginxOptions {
   rate_limit_rps?: number | null; rate_limit_burst?: number | null; security_headers?: boolean | null;
   tls_profile?: string | null; hide_version?: boolean | null; cache_epoch?: number;
   real_ip_from?: string[] | null; real_ip_header?: string | null;
+  bots?: BotOptions | null;
 }
+
+// A proxy host's bot protection (per host only). Zero or empty means the default or off.
+export interface BotOptions {
+  categories?: Record<string, '' | 'block' | 'limit'>; limit_per_minute?: number; limit_burst?: number; robots_txt?: boolean;
+  verify_crawlers?: boolean; block_probes?: boolean;
+  auto_ban?: boolean; ban_minutes?: number; ban_probes?: number; ban_not_found?: number; ban_limited?: number;
+  country_mode?: '' | 'allow' | 'block'; countries?: string[];
+  challenge?: '' | 'all' | 'paths'; challenge_paths?: string[]; challenge_hours?: number; challenge_bits?: number;
+}
+
+// The groups a User-Agent is sorted into, in the order nginx checks them.
+export const botCategories: { key: string; label: string; hint: string }[] = [
+  { key: 'empty', label: 'No User-Agent', hint: 'Requests that do not say what they are. Browsers always do.' },
+  { key: 'scanner', label: 'Vulnerability scanners', hint: 'sqlmap, Nikto, Nuclei, WPScan, ZGrab and similar.' },
+  { key: 'ai', label: 'AI crawlers and assistants', hint: 'GPTBot, ClaudeBot, CCBot, PerplexityBot, Bytespider, Meta and others.' },
+  { key: 'seo', label: 'SEO crawlers', hint: 'Ahrefs, Semrush, Majestic, DotBot and similar.' },
+  { key: 'search', label: 'Search engines', hint: 'Google, Bing, DuckDuckGo, Yandex, Baidu, Apple. Blocking them removes the site from search results.' },
+  { key: 'social', label: 'Link previews', hint: 'Facebook, X, LinkedIn, Slack, Discord, WhatsApp, Telegram: the cards shown when someone shares a link.' },
+  { key: 'tool', label: 'Scripts and HTTP libraries', hint: 'curl, wget, python-requests, Go, Java, axios. Also API clients and monitoring: block with care.' },
+  { key: 'other', label: 'Other bots', hint: 'Anything else that calls itself a bot, crawler or spider.' },
+];
+
+export interface CrawlerStatus { name: string; label: string; networks: number; updated?: string; checked?: string; error?: string }
+export interface BotStatus {
+  available: boolean; analytics?: boolean;
+  status?: { active: boolean; crawlers: CrawlerStatus[]; countries: { wanted: string[]; database: boolean; networks: number; built?: string; error?: string }; bans: number };
+}
+export interface Ban { addr: string; reason: string; host_id?: number; since: string; until: string }
 
 // Drops the fields left empty in a form, so they are stored as "not set".
 export function cleanOptions(o: NginxOptions): NginxOptions {

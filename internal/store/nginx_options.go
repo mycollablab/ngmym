@@ -39,6 +39,9 @@ type NginxOptions struct {
 	RealIPFrom   []string `json:"real_ip_from,omitempty"`   // addresses or CIDR ranges of the proxies
 	RealIPHeader *string  `json:"real_ip_header,omitempty"` // X-Forwarded-For (default), X-Real-IP, CF-Connecting-IP, True-Client-IP
 
+	// Bots is the host's bot protection (per host only).
+	Bots *BotOptions `json:"bots,omitempty"`
+
 	// CacheEpoch is bumped to make every cached response of a host
 	// unreachable ("purge"). Not set by users directly.
 	CacheEpoch int `json:"cache_epoch,omitempty"`

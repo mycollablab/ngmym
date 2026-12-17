@@ -28,6 +28,9 @@ type Options struct {
 	// Enrich, when set, is called once per parse worker and returns the
 	// function that worker runs on every parsed row (package enrich).
 	Enrich func() func(*analytics.Row)
+	// Observe, when set, sees every parsed row before it is enriched (with
+	// the full client address) and must not block (package bots).
+	Observe func(*analytics.Row)
 }
 
 // Stats are cumulative counters, safe to read from any goroutine.
@@ -260,6 +263,9 @@ func (p *Pipeline) parseLoop() {
 			p.salvaged.Add(1)
 		}
 		p.release(b)
+		if p.opt.Observe != nil {
+			p.opt.Observe(&row)
+		}
 		enrich(&row)
 		select {
 		case p.rows <- row:

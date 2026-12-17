@@ -7,6 +7,37 @@ binaries are attached to each release.
 
 Nothing yet.
 
+## v0.1.6
+
+- Bot protection, per proxy host (host editor, "Show bot protection"), all
+  done by nginx:
+  - Bots by type (no User-Agent, vulnerability scanners, AI crawlers, SEO
+    crawlers, search engines, link previews, scripts, other bots): allow,
+    rate limit or block each, optionally with a matching robots.txt.
+  - Fake crawlers: requests that claim to be Google, Bing, Apple,
+    DuckDuckGo, OpenAI or Perplexity from outside the networks those
+    publish are blocked. The lists are downloaded daily.
+  - Probe paths (/.env, /.git/, /wp-login.php, ...) are dropped.
+  - Automatic bans for addresses that probe, or collect many "not found"
+    or "too many requests" answers. Trusted proxies and verified crawlers
+    are never banned. Needs analytics on.
+  - Country rules: only let some countries in, or keep some out. Uses the
+    IP database of the visitor analytics; without one the rule lets
+    everyone in.
+  - Browser challenge: a short puzzle in the browser, on every page or on
+    chosen paths, before a cookie lets the visitor in.
+- New page "Bot protection": the hosts that use it, bans (lift, or ban an
+  address by hand), crawler lists and country data.
+- The dashboard shows why bot protection stopped requests, and can filter
+  by it (GraphQL: dimension `BLOCKED`, filter `blocked`).
+- A server installed with apt can be upgraded from Settings again, and with
+  `sudo ngmym upgrade`: both ask apt for the newest release of the package,
+  like `sudo apt upgrade`, and then upgrade nginx and its modules with apt
+  (packages on hold are left alone). If the new version's setup fails,
+  Settings says so instead of reporting a plain success. The sudo rule this
+  needs arrives with this version, so the upgrade to v0.1.6 itself is done
+  with `sudo apt update && sudo apt upgrade`; later ones work from Settings.
+
 ## v0.1.5
 
 - Visitor analytics, from the access log and without cookies: visitors and

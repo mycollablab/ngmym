@@ -502,6 +502,7 @@ type Config struct {
 	ErrorPages   []ErrorPage
 	Admin        *AdminSite   // nil: the admin interface is not published through nginx
 	Defaults     NginxOptions // server-wide nginx options
+	BotSecret    string       // signs bot challenge cookies; "" until a host uses the challenge
 }
 
 // AdminSite is how ngmym's own interface is published through nginx.
@@ -561,5 +562,6 @@ func (s *Store) Snapshot(ctx context.Context) (Config, error) {
 		c.Admin = &a
 	}
 	c.Defaults = s.NginxDefaults(ctx)
+	c.BotSecret = s.BotSecret(ctx)
 	return c, err
 }

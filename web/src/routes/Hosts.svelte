@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { get, post, put, del, errorText, cleanOptions, type NginxOptions, type NginxStatus, type ProxyHost, type Certificate, type ApplyResult, type Header, type Location, type AccessList } from '../lib/api';
+  import { get, post, put, del, errorText, cleanOptions, type NginxOptions, type NginxStatus, type ProxyHost, type Certificate, type ApplyResult, type Header, type Location, type AccessList, type BotOptions } from '../lib/api';
   import { auth, can, features, cluster, toast } from '../lib/state.svelte';
   import Modal from '../components/Modal.svelte';
   import { relative, uncovered } from '../lib/format';
   import OptionsForm from '../components/OptionsForm.svelte';
+  import BotForm from '../components/BotForm.svelte';
   import TableHead from '../components/TableHead.svelte';
   import SearchBox from '../components/SearchBox.svelte';
   import { TableView, type Column } from '../lib/table.svelte';
@@ -19,6 +20,7 @@
   let formError = $state('');
   let applyError = $state('');
   let showAdvanced = $state(false);
+  let showBots = $state(false);
   let defaults = $state<NginxOptions>({});
   let wasCaching = $state(false);
   // Hosts nginx refuses to load; they are left out so the others keep working.
@@ -56,10 +58,20 @@
     // The backend fields stay in the form while a host serves files, so give them something to bind to.
     if (!editing!.upstreams.length) editing!.upstreams = blank().upstreams;
     editing!.options ??= {};
+    editing!.options.bots ??= {};
     wasCaching = !!h?.caching;
     domainsText = editing!.domains.join('\n');
     formError = applyError = '';
-    showAdvanced = !!h && (h.locations.length > 0 || h.headers.length > 0 || h.advanced_config !== '' || h.upstreams.length > 1 || Object.keys(cleanOptions(h.options ?? {})).length > 0);
+    const { bots, ...plain } = h?.options ?? {};
+    showAdvanced = !!h && (h.locations.length > 0 || h.headers.length > 0 || h.advanced_config !== '' || h.upstreams.length > 1 || Object.keys(cleanOptions(plain)).length > 0);
+    showBots = botRules(bots) > 0;
+  }
+
+  // How many kinds of bot protection a host uses, for the toggle's label.
+  function botRules(b: BotOptions | null | undefined): number {
+    if (!b) return 0;
+    return [Object.values(b.categories ?? {}).some(Boolean), b.verify_crawlers, b.block_probes, b.auto_ban,
+      !!b.country_mode && !!b.countries?.length, b.challenge === 'all' || (b.challenge === 'paths' && !!b.challenge_paths?.length)].filter(Boolean).length;
   }
 
   // What happened when nginx was asked to load the change. The host is saved
@@ -101,6 +113,7 @@
         editing = { ...saved, apply: undefined };
         if (!editing.upstreams.length) editing.upstreams = blank().upstreams;
         editing.options ??= {};
+        editing.options.bots ??= {};
         wasCaching = saved.caching;
       }
     } catch (err) {
@@ -402,6 +415,16 @@
         {#if features.analytics || cluster.status.enabled}<label class="check"><input type="checkbox" bind:checked={editing.analytics} /> Record analytics</label>{/if}
         <label class="check"><input type="checkbox" bind:checked={editing.file_log} /> Also write a log file</label>
       </div>
+
+      <button type="button" class="link" style="align-self:flex-start" onclick={() => (showBots = !showBots)} aria-expanded={showBots}>
+        {showBots ? 'Hide' : 'Show'} bot protection ({botRules(editing.options.bots) ? `${botRules(editing.options.bots)} on` : 'off'})
+      </button>
+      {#if showBots}
+        <fieldset>
+          <legend>Bot protection</legend>
+          <BotForm bind:bots={editing.options.bots!} analytics={editing.analytics} analyticsAvailable={features.analytics || cluster.status.enabled} />
+        </fieldset>
+      {/if}
 
       <button type="button" class="link" style="align-self:flex-start" onclick={() => (showAdvanced = !showAdvanced)}>
         {showAdvanced ? 'Hide' : 'Show'} load balancing, headers, locations, nginx options and custom config

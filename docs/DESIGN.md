@@ -146,6 +146,9 @@ ngmym/
 │       ├── hosts/dead_2.conf           # "404 hosts"
 │       ├── streams/stream_3.conf
 │       └── access/al_7.htpasswd        # access-list basic auth files
+├── bots/                               # NOT generational: bot protection lists (4.8), reload only
+│   ├── claims.conf  crawlers.conf      # verified crawler operators and their networks
+│   └── bans.conf    countries.conf     # banned addresses; networks of the countries rules name
 ├── certs/                              # NOT generational; referenced by absolute path
 │   ├── 17/fullchain.pem
 │   ├── 17/privkey.pem                  # 0640, group readable by nginx master (root anyway)
@@ -305,6 +308,22 @@ ngmym needs to write `/etc/nginx/ngmym`, run `nginx -t`, and trigger reloads. Op
 **Code location:** `internal/install/` (steps, manifest, rollback), `internal/nginx/conftok/` (tokenizer and block locator, shared with `doctor` and the NPM importer), templates for the unit, sudoers, sysctl and drop-in files embedded with `embed.FS`.
 
 **Testing:** a matrix of distro containers with systemd (Debian 12, Ubuntu 24.04, Rocky 9, Alpine for the "nginx without conf.d" case) and nginx from distro packages and from nginx.org. Each runs `install`, the end-to-end log check, `install` again (expect no changes), `uninstall`, then compares the filesystem to a pre-install snapshot. Failure injection: break `nginx -t` mid-install and verify full rollback.
+
+### 4.8 Bot protection
+
+Per proxy host, stored as `options.bots` (store.BotOptions, JSON like the other typed options, so it needs no migration and travels with the cluster sync). Everything is enforced by nginx; ngmym only keeps lists and answers the challenge.
+
+**Rendered once in http.conf** (only when an enabled host uses it; maps and geo are lazy, so hosts without rules pay nothing):
+- `map $http_user_agent $ngmym_bot_cat`: empty, scanner, ai, seo, search, social, tool, other, first match wins (patterns in `internal/nginx/bots.go`).
+- `map $uri $ngmym_probe`: paths only vulnerability scanners ask for.
+- Crawler verification: `$ngmym_bot_claim` (operator the User-Agent claims, from `bots/claims.conf`), `geo $ngmym_crawler_net` (operator owning the address, `bots/crawlers.conf`), and `map "$claim:$net" $ngmym_crawler` = 1 verified (backreference match), 2 false, 0 no claim. claims.conf names only operators whose lists downloaded, so a failed download never blocks a real crawler.
+- `geo $ngmym_banned` (`bots/bans.conf`) and `geo $ngmym_country` (`bots/countries.conf`, with its own `default`: "ZZ" when no IP database is loaded, "--" for private networks; rules let both through).
+
+**Per host, in the server block** (rewrite phase, in this order): banned (403), false crawler (403), country (403; verified crawlers and `/.well-known/acme-challenge/` exempt), probe path (444), blocked category (403), limited categories (`limit_req` on a per-host zone keyed only for those categories, 429), challenge. Each rule sets `$ngmym_block`, which the log format carries as `blk` and analytics stores in the `blocked` column (dimension and filter `blocked`). Every managed server sets `$ngmym_block ""` so the log format never sees an unset variable.
+
+**Challenge.** `secure_link $cookie_ngmym_h,$cookie_ngmym_e` with `secure_link_md5 "$secure_link_expires|$remote_addr|<host id>|<secret>"`: nginx validates the cookie itself. Without a valid one (and not a verified crawler) the request is rewritten internally to `/.well-known/ngmym/challenge`, proxied to ngmym on `<run_dir>/bots.sock`. The page makes the browser find a nonce with SHA-256(seed ":" nonce) starting with N zero bits (default 18, about a second on a phone); the seed is an HMAC over time, address and host, valid 15 minutes. A correct answer to `/.well-known/ngmym/verify` sets both cookies. The secret is the shared setting `bots.secret`, so cookies are valid on every cluster node.
+
+**Lists and bans** (`internal/bots`). The Applier calls `Manager.Prepare` with the configuration before each render; it writes the lists that configuration needs and asks for a reload when a list changed even if the generation did not. In the background the Manager downloads crawler networks daily (Google, Bing, Apple, DuckDuckGo, OpenAI, Perplexity; all lists of an operator must succeed, networks shorter than /8 or /19 are refused), rebuilds the country list when the IP database changes (networks of the named countries only, neighbours joined), lifts expired bans, and reloads nginx at most every 10 s. Automatic bans observe each ingested row before enrichment (full address): probe hits within 10 minutes, or "not found" / "too many requests" answers within a minute, above the host's thresholds. Loopback, trusted proxies and verified crawlers are never banned. Bans are per node, kept in `<data_dir>/bots/state.json`, capped at 50,000 (counters at 200,000).
 
 ---
 

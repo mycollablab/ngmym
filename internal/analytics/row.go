@@ -48,6 +48,10 @@ type Row struct {
 	Datacenter                          bool
 	Enriched                            uint8
 
+	// Blocked is why bot protection stopped the request ("" = it did not):
+	// banned, fake_crawler, country, probe, bot:<category> or challenge.
+	Blocked string
+
 	// Request and response headers read only to work out the above; not stored.
 	FetchDest, ContentType, CHMobile, CHPlatform, AcceptLanguage string
 }
@@ -111,6 +115,8 @@ var enrichColumns = []struct{ name, typ string }{
 	{"utm_source", "VARCHAR"}, {"utm_medium", "VARCHAR"}, {"utm_campaign", "VARCHAR"}, {"lang", "VARCHAR"},
 	{"country", "VARCHAR"}, {"region", "VARCHAR"}, {"city", "VARCHAR"}, {"asn", "UINTEGER"}, {"as_org", "VARCHAR"},
 	{"datacenter", "BOOLEAN"}, {"ev", "UTINYINT"},
+	// Added with bot protection: why nginx stopped the request.
+	{"blocked", "VARCHAR"},
 }
 
 var enrichColumnsSQL = func() string {

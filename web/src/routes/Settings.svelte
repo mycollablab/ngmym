@@ -203,8 +203,8 @@
 
   // ---- upgrading ngmym itself (administrators) ----
   interface Offer { version?: string; published?: number; url?: string; newer: boolean; error?: string }
-  interface UpgradeStatus { state: string; channel: string; from: string; to?: string; step?: string; error?: string; started: number; finished?: number }
-  interface Update { current: string; build: string; channel: string; supported: boolean; reason?: string; offers: Record<string, Offer>; checked: number; status?: UpgradeStatus }
+  interface UpgradeStatus { state: string; channel: string; from: string; to?: string; step?: string; error?: string; nginx?: string; warning?: string; started: number; finished?: number }
+  interface Update { current: string; build: string; channel: string; supported: boolean; packaged?: boolean; reason?: string; offers: Record<string, Offer>; checked: number; status?: UpgradeStatus }
   let upd = $state<Update | null>(null);
   let updChannel = $state('stable');
   let updChecking = $state(false);
@@ -216,7 +216,7 @@
     updChecking = check !== '';
     try {
       upd = await get<Update>('/api/v1/system/update' + (check ? `?check=${check}` : ''));
-      if (!keepChannel) updChannel = upd.channel;
+      if (!keepChannel) updChannel = upd.packaged ? 'stable' : upd.channel;
       updError = '';
     } catch (err) {
       updError = errorText(err);
@@ -264,7 +264,7 @@
       if (st.state === 'done') {
         upgrading = false;
         if (now.current !== before) {
-          toast(`ngmym is now ${now.current}. Reloading the page.`);
+          toast(`ngmym is now ${now.current}.${st.nginx ? ` ${st.nginx}.` : ''} Reloading the page.`);
           setTimeout(() => location.reload(), 1500);
         } else {
           await loadUpdate('now', true);
@@ -341,9 +341,9 @@
     <div class="stack">
       <div class="row wrap" style="gap:12px;align-items:flex-end">
         <label class="field" style="max-width:300px">Get builds from
-          <select bind:value={updChannel} disabled={upgrading}>
+          <select bind:value={updChannel} disabled={upgrading || upd.packaged}>
             <option value="stable">Releases (recommended)</option>
-            <option value="edge">The newest build, before release</option>
+            {#if !upd.packaged}<option value="edge">The newest build, before release</option>{/if}
           </select>
         </label>
         <button onclick={() => loadUpdate('now', true)} disabled={updChecking || upgrading}>{updChecking ? 'Checking...' : 'Check now'}</button>
@@ -368,8 +368,16 @@
         {/if}
       {/if}
       {#if updError}<div class="notice error" role="alert" style="white-space:pre-wrap">{updError}</div>{/if}
-      <p class="hint">Builds come from <a href="https://github.com/mycollablab/ngmym/releases" target="_blank" rel="noreferrer">github.com/mycollablab/ngmym</a> and are checked
-        against the release's checksums before anything is replaced. If the new build fails to install, the current one is put back.
+      {#if !upgrading && upd.status?.state === 'done' && (upd.status.finished ?? 0) > Date.now() / 1000 - 86400}
+        {#if upd.status.warning}<div class="notice warn" role="status" style="white-space:pre-wrap">{upd.status.warning}</div>
+        {:else if upd.status.nginx}<p class="muted">Last upgrade: {upd.status.to}; {upd.status.nginx}.</p>{/if}
+      {/if}
+      <p class="hint">{#if upd.packaged}ngmym was installed with apt here, so the upgrade runs apt for the ngmym package from the project's signed apt repository,
+        then upgrades nginx and its modules with apt as far as your package sources allow (a package on hold stays as it is).
+        <span class="mono">sudo apt update &amp;&amp; sudo apt upgrade</span> on the server keeps working too. The apt repository carries releases only.
+        If apt cannot install the new version, the current one keeps running.
+        {:else}Builds come from <a href="https://github.com/mycollablab/ngmym/releases" target="_blank" rel="noreferrer">github.com/mycollablab/ngmym</a> and are checked
+        against the release's checksums before anything is replaced. If the new build fails to install, the current one is put back.{/if}
         {#if upd.checked}Last asked {dateTime(upd.checked)}.{/if}
         {#if cluster.status.enabled}Each node of a cluster is upgraded by itself, from its own Settings page.{/if}</p>
     </div>

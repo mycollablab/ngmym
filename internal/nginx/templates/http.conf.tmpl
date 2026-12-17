@@ -12,7 +12,8 @@ log_format ngmym_json escape=json
   '"ua_addr":"$upstream_addr","cs":"$upstream_cache_status","tls":"$ssl_protocol",'
   '"sfd":"$http_sec_fetch_dest","ct":"$sent_http_content_type","chm":"$http_sec_ch_ua_mobile",'
   '"chp":"$http_sec_ch_ua_platform","al":"$http_accept_language",'
-  '"rid":"$request_id","u":"$request_uri","ref":"$http_referer","ua":"$http_user_agent"}';
+  '"rid":"$request_id","blk":"$ngmym_block",'
+  '"u":"$request_uri","ref":"$http_referer","ua":"$http_user_agent"}';
 
 {{- if .RealIPFrom}}
 # Trusted proxies: requests from these carry the visitor's address.
@@ -22,6 +23,8 @@ set_real_ip_from {{.}};
 real_ip_header {{.RealIPHeader}};
 real_ip_recursive on;
 {{end}}
+{{- with .Bots}}
+{{.}}{{end}}
 map $http_upgrade $ngmym_connection_upgrade {
     default upgrade;
     ''      '';

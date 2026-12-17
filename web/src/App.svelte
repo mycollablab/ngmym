@@ -15,6 +15,7 @@
   import ErrorPages from './routes/ErrorPages.svelte';
   import Options from './routes/Options.svelte';
   import Cluster from './routes/Cluster.svelte';
+  import Bots from './routes/Bots.svelte';
 
   loadSession();
   // Which nodes exist matters as soon as someone is signed in.
@@ -42,6 +43,7 @@
     { group: 'Server', show: can.configRead, items: [
       { path: '/error-pages', label: 'Error pages' },
       { path: '/options', label: 'nginx options' },
+      { path: '/bots', label: 'Bot protection' },
       { path: '/nginx', label: 'nginx service' },
       { path: '/cluster', label: 'Cluster' },
     ] },
@@ -106,6 +108,8 @@
         <Providers />
       {:else if section === '/options'}
         <Options />
+      {:else if section === '/bots'}
+        <Bots />
       {:else if section === '/cluster'}
         <Cluster />
       {:else if section === '/nginx'}

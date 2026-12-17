@@ -7,6 +7,7 @@ server {
     location = /__ngmym/status     { stub_status; }
     location = /__ngmym/logtest {
         set $ngmym_host_id 0;
+        set $ngmym_block "";
         access_log {{.Syslog}};
         return 204;
     }

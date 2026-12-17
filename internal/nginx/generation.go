@@ -28,6 +28,10 @@ func genDir(confDir string, id int64) string {
 // renames the directory into place, so a generation is either complete or
 // absent.
 func writeGeneration(p Params, id int64, files Files, hash string, now time.Time) error {
+	// http.conf includes the bot lists, which live outside the generations.
+	if err := EnsureBotLists(p.ConfDir); err != nil {
+		return err
+	}
 	final := genDir(p.ConfDir, id)
 	tmp := final + ".tmp"
 	if err := os.RemoveAll(tmp); err != nil {
