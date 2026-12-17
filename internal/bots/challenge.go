@@ -103,7 +103,11 @@ func leadingZeroBits(seed, nonce string) int {
 }
 
 // CookieHash is the value of ngmym_h for the given expiry, address and host:
-// what nginx's secure_link_md5 line computes.
+// what nginx's secure_link_md5 line computes. MD5 is what secure_link
+// supports, and the point is that nginx checks the cookie by itself. The
+// secret comes last (no length extension), the expiry must parse as a number
+// (no collision garbage), and a forged cookie would only skip a bot
+// challenge, not grant access to anything.
 func CookieHash(expires int64, addr string, hostID uint32, secret string) string {
 	sum := md5.Sum([]byte(strconv.FormatInt(expires, 10) + "|" + addr + "|" + strconv.FormatUint(uint64(hostID), 10) + "|" + secret))
 	return base64.RawURLEncoding.EncodeToString(sum[:])
