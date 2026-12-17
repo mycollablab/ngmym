@@ -126,8 +126,10 @@ func TestBotProtection(t *testing.T) {
 	host.Options.Bots = &store.BotOptions{CountryMode: "allow", Countries: []string{"FR"}}
 	write(BotListCountries, "default \"\";\n127.0.0.3 DE;\n127.0.0.5 FR;\n127.0.0.6 ZZ;\n")
 	e.update(host)
-	e.settle(func() bool { return from("127.0.0.3", "/", browser) == 403 })
-	for src, want := range map[string]int{"127.0.0.5": 200, "127.0.0.6": 200, "127.0.0.7": 403} {
+	// 127.0.0.7 passed the old rule (block DE) and fails the new one, so
+	// once it is refused every worker runs the new configuration.
+	e.settle(func() bool { return from("127.0.0.7", "/", browser) == 403 })
+	for src, want := range map[string]int{"127.0.0.3": 403, "127.0.0.5": 200, "127.0.0.6": 200, "127.0.0.7": 403} {
 		if c := from(src, "/", browser); c != want {
 			t.Errorf("allow FR, from %s: %d, want %d", src, c, want)
 		}
