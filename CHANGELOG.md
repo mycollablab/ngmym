@@ -7,6 +7,25 @@ binaries are attached to each release.
 
 Nothing yet.
 
+## v0.1.7
+
+- API scopes: every request needs one (`hosts`, `certs`, `nginx`, `bots`,
+  each read or write; `analytics:read`; `admin`). API tokens can be given
+  chosen scopes and limited to domains; existing tokens keep working.
+- Single sign-on through any OpenID Connect provider (Entra ID, Okta, Google
+  Workspace, Keycloak, ...), set up under Sign-in and OAuth. A first sign-in
+  creates an account without access until an administrator grants roles;
+  existing users link their provider account under Settings.
+- ngmym is an OAuth 2.0 server and OpenID Connect provider: register
+  applications (authorization code with PKCE and a consent screen, or client
+  credentials for machines) that get scoped, short-lived access tokens.
+  Users see and withdraw authorized applications under Settings.
+- Accounts created through a provider can set a password later.
+- Upgrading keeps every sign-in working: sessions, passwords, roles, domain
+  limits, and API tokens made before (a "read" token still reads exactly
+  what it did, a "write" token still does everything its user may).
+  Servers installed with apt on v0.1.6 can upgrade from Settings.
+
 ## v0.1.6
 
 - Bot protection, per proxy host (host editor, "Show bot protection"), all

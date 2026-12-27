@@ -168,7 +168,10 @@ sets up. To build from source, see [Building](#building).
 - **Import** from Nginx Proxy Manager.
 - **Clustering:** several servers with one shared configuration, synchronized
   through the API; analytics per node or combined.
-- **APIs:** REST for everything, GraphQL for analytics, Prometheus metrics.
+- **APIs:** REST for everything, GraphQL for analytics, Prometheus metrics,
+  with scoped tokens and OAuth 2.0.
+- **Single sign-on** through any OpenID Connect provider, and ngmym as an
+  OAuth 2.0 / OpenID Connect provider for other applications.
 
 ## Requirements
 
@@ -391,7 +394,24 @@ Activity, shows who changed what.
 
 With a browser session, every request that changes something must carry the
 header `X-Requested-With` (any value). For scripts, create an API token under Settings and send
-`Authorization: Bearer <token>`.
+`Authorization: Bearer <token>`. Applications can also get OAuth access tokens
+(see [OAuth and single sign-on](#oauth-and-single-sign-on)).
+
+Every request needs a **scope**. A token or OAuth access token carries the
+scopes it was given, and never gets more than its user's roles allow:
+
+| Scope | Allows |
+|---|---|
+| `hosts:read`, `hosts:write` | Proxy, redirection and 404 hosts, streams, access lists, error pages |
+| `certs:read`, `certs:write` | Certificates, certificate authorities, DNS credentials |
+| `nginx:read`, `nginx:write` | nginx options, status, revisions, apply and rollback, the admin site |
+| `bots:read`, `bots:write` | Bot protection status and bans |
+| `analytics:read` | Dashboards, the analytics REST and GraphQL APIs, `/metrics` |
+| `admin` | Everything only administrators may do: users, settings, audit log, upgrades, cluster, OAuth |
+
+A token can also be limited to some domains, on top of its user's own limit.
+Tokens made before scopes existed keep working: "read" means everything the
+account can see, "write" everything it can do.
 
 The [API page](https://mycollablab.github.io/ngmym/api.html) lists every endpoint with
 examples, and there is a [Postman collection](site/ngmym.postman_collection.json)
@@ -427,6 +447,37 @@ rollbacks, metrics) need "all domains"; nginx itself, users, raw nginx
 configuration and error pages stay with administrators.
 
 From the command line: `ngmym user add --email a@b.c --roles config_write,analytics --scope '*.team.example.com'`.
+
+## OAuth and single sign-on
+
+Administrators set both up under **Server, Sign-in and OAuth**.
+
+**Sign in with your identity provider.** Any OpenID Connect provider works:
+Microsoft Entra ID, Okta, Google Workspace, Keycloak, Authentik and others.
+Register ngmym there as a web application with the callback address the page
+shows (`https://<admin address>/auth/oidc/<name>/callback`), then enter the
+issuer, client ID and secret. The sign-in page then offers "Sign in with
+...". The first sign-in creates an account **without any access**; an
+administrator grants roles under Settings, Users. A user who already has an
+account links their provider account under Settings (an existing account is
+never taken over by its email address). Password sign-in keeps working.
+
+**ngmym as an OAuth server.** Register an application to let it use the API:
+
+- A user's application (a web, mobile or desktop app) uses the authorization
+  code flow with PKCE (required). The user signs in to ngmym and allows the
+  scopes on a consent screen; the application gets at most what that user's
+  roles allow. With `offline_access` it gets a refresh token (30 days,
+  replaced on every use; a reused one ends the whole chain).
+- A machine (a backup job, a monitoring system) uses the client credentials
+  flow with a secret and gets exactly the scopes the administrator gave it.
+- ngmym is also an OpenID Connect provider (`openid`, `profile`, `email`), so
+  other applications can sign people in with their ngmym account.
+
+Discovery is at `/.well-known/openid-configuration`. Access tokens are JWTs
+signed with ES256, valid 15 minutes, and checked by every node of a cluster.
+Disabling an application or a user ends their tokens at once. Users see and
+withdraw the applications they allowed under Settings.
 
 ## Static hosts
 

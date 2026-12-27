@@ -16,6 +16,8 @@
   import Options from './routes/Options.svelte';
   import Cluster from './routes/Cluster.svelte';
   import Bots from './routes/Bots.svelte';
+  import Authorize from './routes/Authorize.svelte';
+  import OAuth from './routes/OAuth.svelte';
 
   loadSession();
   // Which nodes exist matters as soon as someone is signed in.
@@ -44,6 +46,7 @@
       { path: '/error-pages', label: 'Error pages' },
       { path: '/options', label: 'nginx options' },
       { path: '/bots', label: 'Bot protection' },
+      ...(auth.user?.is_admin ? [{ path: '/oauth', label: 'Sign-in and OAuth' }] : []),
       { path: '/nginx', label: 'nginx service' },
       { path: '/cluster', label: 'Cluster' },
     ] },
@@ -66,6 +69,8 @@
   <div class="center muted">Loading...</div>
 {:else if !auth.user}
   <Login />
+{:else if route.path === '/authorize'}
+  <Authorize />
 {:else}
   <div class="shell">
     <nav aria-label="Main">
@@ -108,6 +113,8 @@
         <Providers />
       {:else if section === '/options'}
         <Options />
+      {:else if section === '/oauth'}
+        <OAuth />
       {:else if section === '/bots'}
         <Bots />
       {:else if section === '/cluster'}

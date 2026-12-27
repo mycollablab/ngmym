@@ -123,7 +123,8 @@ func (s *Store) SetUserDisabled(ctx context.Context, id int64, disabled bool) er
 			if others == 0 {
 				return ErrLastAdmin
 			}
-			for _, q := range []string{"DELETE FROM sessions WHERE user_id = ?", "DELETE FROM api_tokens WHERE user_id = ?"} {
+			for _, q := range []string{"DELETE FROM sessions WHERE user_id = ?", "DELETE FROM api_tokens WHERE user_id = ?",
+				"DELETE FROM oauth_refresh_tokens WHERE user_id = ?", "DELETE FROM oauth_consents WHERE user_id = ?"} {
 				if _, err := tx.ExecContext(ctx, q, id); err != nil {
 					return err
 				}
@@ -251,30 +252,41 @@ func (s *Store) PruneHistory(ctx context.Context) error {
 // ---- API tokens ----
 
 type APIToken struct {
-	ID         int64  `json:"id"`
-	UserID     int64  `json:"user_id"`
-	Name       string `json:"name"`
-	Scopes     string `json:"scopes"` // "read" or "write"
-	LastUsedAt *int64 `json:"last_used_at"`
-	ExpiresAt  *int64 `json:"expires_at"`
-	CreatedAt  int64  `json:"created_at"`
+	ID         int64    `json:"id"`
+	UserID     int64    `json:"user_id"`
+	Name       string   `json:"name"`
+	Scopes     string   `json:"scopes"`  // space separated, or the old "read" / "write"
+	Domains    []string `json:"domains"` // ["*"] or domains the token is limited to
+	LastUsedAt *int64   `json:"last_used_at"`
+	ExpiresAt  *int64   `json:"expires_at"`
+	CreatedAt  int64    `json:"created_at"`
 }
 
 func (s *Store) CreateAPIToken(ctx context.Context, userID int64, name string, hash []byte, scopes string, expiresAt *int64) (APIToken, error) {
+	return s.CreateScopedAPIToken(ctx, userID, name, hash, scopes, nil, expiresAt)
+}
+
+// CreateScopedAPIToken creates a token limited to some domains (nil or
+// ["*"]: all the user's).
+func (s *Store) CreateScopedAPIToken(ctx context.Context, userID int64, name string, hash []byte, scopes string, domains []string, expiresAt *int64) (APIToken, error) {
 	now := s.unix()
+	d := strings.Join(domains, ",")
+	if d == "" {
+		d = "*"
+	}
 	res, err := s.w.ExecContext(ctx,
-		`INSERT INTO api_tokens (user_id, name, token_hash, scopes, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		userID, name, hash, scopes, expiresAt, now)
+		`INSERT INTO api_tokens (user_id, name, token_hash, scopes, domains, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		userID, name, hash, scopes, d, expiresAt, now)
 	if err != nil {
 		return APIToken{}, err
 	}
 	id, _ := res.LastInsertId()
-	return APIToken{ID: id, UserID: userID, Name: name, Scopes: scopes, ExpiresAt: expiresAt, CreatedAt: now}, nil
+	return APIToken{ID: id, UserID: userID, Name: name, Scopes: scopes, Domains: splitList(d), ExpiresAt: expiresAt, CreatedAt: now}, nil
 }
 
 func (s *Store) ListAPITokens(ctx context.Context, userID int64) ([]APIToken, error) {
 	rows, err := s.r.QueryContext(ctx,
-		`SELECT id, user_id, name, scopes, last_used_at, expires_at, created_at FROM api_tokens WHERE user_id = ? ORDER BY id`, userID)
+		`SELECT id, user_id, name, scopes, domains, last_used_at, expires_at, created_at FROM api_tokens WHERE user_id = ? ORDER BY id`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -282,9 +294,11 @@ func (s *Store) ListAPITokens(ctx context.Context, userID int64) ([]APIToken, er
 	out := []APIToken{}
 	for rows.Next() {
 		var t APIToken
-		if err := rows.Scan(&t.ID, &t.UserID, &t.Name, &t.Scopes, &t.LastUsedAt, &t.ExpiresAt, &t.CreatedAt); err != nil {
+		var domains string
+		if err := rows.Scan(&t.ID, &t.UserID, &t.Name, &t.Scopes, &domains, &t.LastUsedAt, &t.ExpiresAt, &t.CreatedAt); err != nil {
 			return nil, err
 		}
+		t.Domains = splitList(domains)
 		out = append(out, t)
 	}
 	return out, rows.Err()
@@ -304,26 +318,33 @@ func (s *Store) DeleteAPIToken(ctx context.Context, userID, id int64) error {
 // TokenUser resolves a token hash to its enabled user and scope, and records
 // the use.
 func (s *Store) TokenUser(ctx context.Context, hash []byte) (User, string, error) {
-	var scopes string
+	u, scopes, _, err := s.TokenAccess(ctx, hash)
+	return u, scopes, err
+}
+
+// TokenAccess resolves a token hash to its enabled user, scopes and domain
+// limit, and records the use.
+func (s *Store) TokenAccess(ctx context.Context, hash []byte) (User, string, []string, error) {
+	var scopes, domains string
 	var id int64
 	now := s.unix()
 	err := s.r.QueryRowContext(ctx,
-		`SELECT id, scopes FROM api_tokens WHERE token_hash = ? AND (expires_at IS NULL OR expires_at > ?)`, hash, now).Scan(&id, &scopes)
+		`SELECT id, scopes, domains FROM api_tokens WHERE token_hash = ? AND (expires_at IS NULL OR expires_at > ?)`, hash, now).Scan(&id, &scopes, &domains)
 	if errors.Is(err, sql.ErrNoRows) {
-		return User{}, "", ErrNotFound
+		return User{}, "", nil, ErrNotFound
 	}
 	if err != nil {
-		return User{}, "", err
+		return User{}, "", nil, err
 	}
 	u, err := scanUser(s.r.QueryRowContext(ctx,
 		`SELECT u.id, u.email, u.name, u.password_hash, u.is_admin, u.disabled, u.created_at, u.roles, u.scope
 		 FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.id = ? AND u.disabled = 0`, id))
 	if err != nil {
-		return User{}, "", err
+		return User{}, "", nil, err
 	}
 	// Best effort, and at most once a minute per token to keep writes rare.
 	s.w.ExecContext(ctx, "UPDATE api_tokens SET last_used_at = ? WHERE id = ? AND coalesce(last_used_at, 0) < ?", now, id, now-60)
-	return u, scopes, nil
+	return u, scopes, splitList(domains), nil
 }
 
 // ---- settings ----

@@ -128,7 +128,16 @@ func TestBotProtection(t *testing.T) {
 	e.update(host)
 	// 127.0.0.7 passed the old rule (block DE) and fails the new one, so
 	// once it is refused every worker runs the new configuration.
-	e.settle(func() bool { return from("127.0.0.7", "/", browser) == 403 })
+	// Old workers keep taking connections for a moment after a reload, so
+	// wait for several refusals in a row.
+	e.settle(func() bool {
+		for range 10 {
+			if from("127.0.0.7", "/", browser) != 403 {
+				return false
+			}
+		}
+		return true
+	})
 	for src, want := range map[string]int{"127.0.0.3": 403, "127.0.0.5": 200, "127.0.0.6": 200, "127.0.0.7": 403} {
 		if c := from(src, "/", browser); c != want {
 			t.Errorf("allow FR, from %s: %d, want %d", src, c, want)

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/mycollablab/ngmym/internal/store"
@@ -20,14 +21,15 @@ const (
 var ValidRoles = map[string]bool{RoleConfigRead: true, RoleConfigWrite: true, RoleAnalytics: true}
 
 // can reports whether the identity holds a role.
+// For a token this is what its scopes allow, not only its user's roles.
 func (id *identity) can(role string) bool {
-	if id.User.IsAdmin {
-		return true
-	}
-	for _, r := range id.User.Roles {
-		if r == role || (role == RoleConfigRead && r == RoleConfigWrite) {
-			return true
-		}
+	switch role {
+	case RoleAnalytics:
+		return id.has(ScopeAnalyticsRead)
+	case RoleConfigRead:
+		return id.has(ScopeNginxRead) || id.has(ScopeHostsRead)
+	case RoleConfigWrite:
+		return id.has(ScopeNginxWrite) || id.has(ScopeHostsWrite)
 	}
 	return false
 }
@@ -36,6 +38,9 @@ func (id *identity) can(role string) bool {
 // some domains. Objects that belong to no domain (access lists, streams,
 // rollbacks) need this to be changed.
 func (id *identity) all() bool {
+	if id.limit != nil {
+		return false
+	}
 	if id.User.IsAdmin {
 		return true
 	}
@@ -47,6 +52,14 @@ func (id *identity) all() bool {
 	return false
 }
 
+// userAll is all() for the user alone, without the token's limit.
+func (id *identity) userAll() bool {
+	if id.User.IsAdmin {
+		return true
+	}
+	return slices.Contains(id.User.Scope, "*")
+}
+
 // covers reports whether one domain is inside the identity's scope. A scope
 // entry is an exact name, or "*.example.com" for every name below
 // example.com (at any depth, and the wildcard host "*.example.com" itself).
@@ -54,11 +67,18 @@ func (id *identity) covers(domain string) bool {
 	if id.all() {
 		return true
 	}
+	if !id.userAll() && !domainMatches(id.User.Scope, domain) {
+		return false
+	}
+	return id.limit == nil || domainMatches(id.limit, domain)
+}
+
+func domainMatches(patterns []string, domain string) bool {
 	domain = strings.ToLower(domain)
 	base := strings.TrimPrefix(domain, "*.")
-	for _, pattern := range id.User.Scope {
+	for _, pattern := range patterns {
 		pattern = strings.ToLower(pattern)
-		if pattern == domain {
+		if pattern == "*" || pattern == domain {
 			return true
 		}
 		if suffix, ok := strings.CutPrefix(pattern, "*."); ok && strings.HasSuffix(base, "."+suffix) {
@@ -104,7 +124,14 @@ func (id *identity) scopeKey() string {
 	if id == nil || id.all() {
 		return "*"
 	}
-	return strings.Join(id.User.Scope, ",")
+	key := "*"
+	if !id.userAll() {
+		key = strings.Join(id.User.Scope, ",")
+	}
+	if id.limit != nil {
+		key += "|" + strings.Join(id.limit, ",")
+	}
+	return key
 }
 
 // analyticsHosts returns the proxy host ids a scoped identity may see
