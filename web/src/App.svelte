@@ -18,6 +18,7 @@
   import Bots from './routes/Bots.svelte';
   import Authorize from './routes/Authorize.svelte';
   import OAuth from './routes/OAuth.svelte';
+  import MCP from './routes/MCP.svelte';
 
   loadSession();
   // Which nodes exist matters as soon as someone is signed in.
@@ -46,7 +47,7 @@
       { path: '/error-pages', label: 'Error pages' },
       { path: '/options', label: 'nginx options' },
       { path: '/bots', label: 'Bot protection' },
-      ...(auth.user?.is_admin ? [{ path: '/oauth', label: 'Sign-in and OAuth' }] : []),
+      ...(auth.user?.is_admin ? [{ path: '/oauth', label: 'Sign-in and OAuth' }, { path: '/mcp', label: 'MCP service' }] : []),
       { path: '/nginx', label: 'nginx service' },
       { path: '/cluster', label: 'Cluster' },
     ] },
@@ -113,6 +114,8 @@
         <Providers />
       {:else if section === '/options'}
         <Options />
+      {:else if section === '/mcp'}
+        <MCP />
       {:else if section === '/oauth'}
         <OAuth />
       {:else if section === '/bots'}

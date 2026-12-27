@@ -1,0 +1,226 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/mycollablab/ngmym/internal/mcpsvc"
+	"github.com/mycollablab/ngmym/internal/store"
+)
+
+const mcpHost = "mcp.example.test"
+
+// hostAs sends requests with the MCP address's Host header, as nginx does.
+type hostAs struct {
+	host string
+	rt   http.RoundTripper
+}
+
+func (h hostAs) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Host = h.host
+	rt := h.rt
+	if rt == nil {
+		rt = http.DefaultTransport
+	}
+	return rt.RoundTrip(r)
+}
+
+// mcpToken publishes the MCP service, registers a client through the MCP
+// address, and runs the authorization flow as the given user's browser.
+func mcpToken(t *testing.T, srv *httptest.Server, st *store.Store, user *client) string {
+	t.Helper()
+	cert := int64(1)
+	if err := st.SetMCPSite(context.Background(), store.MCPSite{Enabled: true, FQDN: mcpHost, Port: 443, CertificateID: &cert}); err != nil {
+		t.Fatal(err)
+	}
+	viaMCP := &http.Client{Transport: hostAs{mcpHost, nil}}
+	resp, err := viaMCP.Get(srv.URL + "/.well-known/oauth-authorization-server")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta map[string]any
+	json.NewDecoder(resp.Body).Decode(&meta)
+	resp.Body.Close()
+	if meta["issuer"] != "https://"+mcpHost || meta["registration_endpoint"] != "https://"+mcpHost+"/oauth/register" {
+		t.Fatalf("metadata through the MCP address: %v", meta)
+	}
+	reg := `{"client_name":"Claude","redirect_uris":["https://claude.ai/api/mcp/auth_callback"],"token_endpoint_auth_method":"none"}`
+	resp, err = viaMCP.Post(srv.URL+"/oauth/register", "application/json", strings.NewReader(reg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var client map[string]any
+	json.NewDecoder(resp.Body).Decode(&client)
+	resp.Body.Close()
+	if resp.StatusCode != 201 || client["client_id"] == nil {
+		t.Fatalf("register: %d %v", resp.StatusCode, client)
+	}
+	cid := client["client_id"].(string)
+	verifier, challenge := pkce()
+	// No scope (as many MCP clients do): the client's scopes; the resource
+	// is the MCP address.
+	back := authorizeCode(t, user, url.Values{"response_type": {"code"}, "client_id": {cid}, "redirect_uri": {"https://claude.ai/api/mcp/auth_callback"},
+		"code_challenge": {challenge}, "code_challenge_method": {"S256"}, "state": {"s"}, "resource": {"https://" + mcpHost + "/mcp"}})
+	st2, tok := tokenRequest(t, srv.URL, nil, url.Values{"grant_type": {"authorization_code"}, "client_id": {cid}, "code": {back.Query().Get("code")},
+		"redirect_uri": {"https://claude.ai/api/mcp/auth_callback"}, "code_verifier": {verifier}, "resource": {"https://" + mcpHost + "/mcp"}}, "", "")
+	if st2 != 200 || tok["refresh_token"] == nil {
+		t.Fatalf("token: %d %v", st2, tok)
+	}
+	return tok["access_token"].(string)
+}
+
+func TestMCPTokens(t *testing.T) {
+	srv, st, setup := newOAuthServer(t, false, nil)
+	admin := adminOf(t, srv, setup)
+	addHost(t, admin, "app.example.com")
+
+	// Registration is closed while the MCP service is not published.
+	resp, _ := http.Post(srv.URL+"/oauth/register", "application/json", strings.NewReader(`{"redirect_uris":["https://x.example/cb"]}`))
+	if resp.StatusCode != 404 {
+		t.Errorf("registration without MCP: %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	tok := mcpToken(t, srv, st, admin)
+	c := bearer(t, srv.URL, tok, nil)
+	var me struct {
+		MCP    bool     `json:"mcp"`
+		Scopes []string `json:"scopes"`
+	}
+	if code := c.do("GET", "/api/v1/auth/me", nil, &me); code != 200 || !me.MCP {
+		t.Fatalf("me with an MCP token: %d %+v", code, me)
+	}
+	var hosts []store.ProxyHost
+	if code := c.do("GET", "/api/v1/proxy-hosts", nil, &hosts); code != 200 || len(hosts) != 1 {
+		t.Fatalf("MCP token lists hosts: %d", code)
+	}
+	if code := c.do("POST", "/api/v1/proxy-hosts", map[string]any{"domains": []string{"new.example.com"}, "upstreams": []map[string]any{{"host": "10.0.0.2", "port": 80}}}, nil); code != 201 {
+		t.Errorf("MCP token creates a host: %d", code)
+	}
+	for _, x := range []struct{ method, path string }{
+		{"DELETE", "/api/v1/proxy-hosts/" + itoa(hosts[0].ID)}, {"GET", "/api/v1/users"}, {"PUT", "/api/v1/nginx/options"},
+		{"POST", "/api/v1/access-lists"}, {"GET", "/api/v1/streams"}, {"POST", "/api/v1/proxy-hosts/" + itoa(hosts[0].ID) + "/purge-cache"},
+	} {
+		if code := c.do(x.method, x.path, map[string]any{}, nil); code != 403 {
+			t.Errorf("MCP token %s %s: %d, want 403", x.method, x.path, code)
+		}
+	}
+	// An admin's ordinary token is not an MCP token.
+	var plain struct{ Token string }
+	admin.do("POST", "/api/v1/tokens", map[string]any{"name": "x", "scopes": "write"}, &plain)
+	bearer(t, srv.URL, plain.Token, nil).do("GET", "/api/v1/auth/me", nil, &me)
+	if me.MCP {
+		t.Error("an API token counts as an MCP token")
+	}
+	// Turning the MCP service off ends its tokens.
+	st.SetMCPSite(context.Background(), store.MCPSite{})
+	if code := c.do("GET", "/api/v1/proxy-hosts", nil, nil); code != 401 {
+		t.Errorf("MCP token after the service was turned off: %d", code)
+	}
+}
+
+// authHeader adds a bearer token to every request.
+type authHeader struct{ token string }
+
+func (a authHeader) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer "+a.token)
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+func TestMCPService(t *testing.T) {
+	srv, st, setup := newOAuthServer(t, false, nil)
+	admin := adminOf(t, srv, setup)
+	addHost(t, admin, "app.example.com")
+	tok := mcpToken(t, srv, st, admin)
+
+	svc := mcpsvc.New(mcpsvc.Options{API: srv.URL, PublicURL: "https://" + mcpHost + "/mcp", Version: "test"})
+	mcpSrv := httptest.NewServer(svc.Handler())
+	defer mcpSrv.Close()
+
+	// Without a token: 401 pointing at the resource metadata.
+	resp, _ := http.Post(mcpSrv.URL+"/mcp", "application/json", strings.NewReader(`{}`))
+	if resp.StatusCode != 401 || !strings.Contains(resp.Header.Get("WWW-Authenticate"), "resource_metadata=") {
+		t.Fatalf("no token: %d %q", resp.StatusCode, resp.Header.Get("WWW-Authenticate"))
+	}
+	resp.Body.Close()
+	resp, _ = http.Get(mcpSrv.URL + "/.well-known/oauth-protected-resource")
+	var prm map[string]any
+	json.NewDecoder(resp.Body).Decode(&prm)
+	resp.Body.Close()
+	if prm["resource"] != "https://"+mcpHost+"/mcp" {
+		t.Fatalf("protected resource metadata: %v", prm)
+	}
+
+	ctx := context.Background()
+	cl := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	sess, err := cl.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: mcpSrv.URL + "/mcp", HTTPClient: &http.Client{Transport: authHeader{tok}}}, nil)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer sess.Close()
+	tools, err := sess.ListTools(ctx, nil)
+	if err != nil || len(tools.Tools) != 2 {
+		t.Fatalf("tools: %v %v", err, tools)
+	}
+	listing, _ := json.Marshal(tools)
+	if len(listing) > 3000 {
+		t.Errorf("the tool listing costs %d bytes; keep it small", len(listing))
+	}
+	call := func(tool string, args map[string]any) (string, bool) {
+		t.Helper()
+		res, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil {
+			t.Fatalf("%s %v: %v", tool, args, err)
+		}
+		return res.Content[0].(*mcp.TextContent).Text, res.IsError
+	}
+	out, isErr := call("config", map[string]any{"action": "list"})
+	if isErr || !strings.Contains(out, "app.example.com -> http://10.0.0.1:80") {
+		t.Fatalf("list: %q", out)
+	}
+	out, isErr = call("config", map[string]any{"action": "create", "host": map[string]any{"domains": []string{"shop.example.com"}, "upstreams": []map[string]any{{"host": "10.0.0.9", "port": 8080}}}})
+	if isErr || !strings.HasPrefix(out, "created host") {
+		t.Fatalf("create: %q", out)
+	}
+	var hosts []store.ProxyHost
+	admin.do("GET", "/api/v1/proxy-hosts", nil, &hosts)
+	var shop store.ProxyHost
+	for _, h := range hosts {
+		if h.Domains[0] == "shop.example.com" {
+			shop = h
+		}
+	}
+	out, isErr = call("config", map[string]any{"action": "update", "id": shop.ID, "host": map[string]any{"options": map[string]any{"gzip": true}, "websockets": true}})
+	if isErr || !strings.Contains(out, "updated") {
+		t.Fatalf("update: %q", out)
+	}
+	if out, isErr = call("config", map[string]any{"action": "disable", "id": shop.ID}); isErr {
+		t.Fatalf("disable: %q", out)
+	}
+	admin.do("GET", "/api/v1/proxy-hosts/"+itoa(shop.ID), nil, &shop)
+	if shop.Enabled || !shop.Websockets || shop.Options.Gzip == nil || !*shop.Options.Gzip {
+		t.Errorf("after update and disable: enabled %v websockets %v gzip %v", shop.Enabled, shop.Websockets, shop.Options.Gzip)
+	}
+	if out, isErr = call("config", map[string]any{"action": "delete", "id": shop.ID}); !isErr {
+		t.Errorf("delete was not refused: %q", out)
+	}
+	out, _ = call("config", map[string]any{"action": "get", "id": shop.ID})
+	if strings.Contains(out, "created_at") || strings.Contains(out, `"caching":false`) || !strings.Contains(out, "shop.example.com") {
+		t.Errorf("get is not trimmed: %q", out)
+	}
+	if out, _ = call("config", map[string]any{"action": "schema"}); !strings.Contains(out, "upstreams") {
+		t.Errorf("schema: %q", out)
+	}
+	if out, _ = call("analytics", map[string]any{"action": "guide"}); !strings.Contains(out, "Dimension:") || !strings.Contains(out, "BLOCKED") {
+		t.Errorf("guide lacks the enums from the schema: %q", out)
+	}
+}

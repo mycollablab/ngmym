@@ -22,6 +22,7 @@ import (
 	"github.com/mycollablab/ngmym/internal/cluster"
 	"github.com/mycollablab/ngmym/internal/enrich"
 	"github.com/mycollablab/ngmym/internal/ingest"
+	"github.com/mycollablab/ngmym/internal/mcpsvc"
 	"github.com/mycollablab/ngmym/internal/nginx"
 	"github.com/mycollablab/ngmym/internal/oauth"
 	"github.com/mycollablab/ngmym/internal/store"
@@ -51,6 +52,8 @@ type Deps struct {
 	// Box seals secrets the cluster shares (OAuth signing key, identity
 	// provider secrets, authorization codes). nil turns OAuth off.
 	Box oauth.Sealer
+	// MCP supervises the MCP service; nil when nginx management is disabled.
+	MCP *mcpsvc.Supervisor
 	// OIDCClient talks to identity providers (tests); nil is the default.
 	OIDCClient  *http.Client
 	WriterStats func() analytics.WriterStats
@@ -98,6 +101,7 @@ func New(d Deps) http.Handler {
 	s.registerAuth()
 	s.registerOAuth()
 	s.registerIdP()
+	s.registerMCP()
 	s.registerHosts()
 	s.registerBots()
 	s.registerNginx()
@@ -141,8 +145,11 @@ type identity struct {
 	ClientID string // the OAuth client, for oauth and client
 	// scopes is what this credential may do (see effectiveScopes); limit
 	// is the token's own domain limit on top of the user's (nil: none).
-	scopes    map[string]bool
-	limit     []string
+	scopes map[string]bool
+	limit  []string
+	// mcp: an access token for the MCP address. It reaches only proxy hosts
+	// and analytics, and never deletes anything, whatever its scopes.
+	mcp       bool
 	SessionID []byte // hash of the session cookie, nil for tokens
 }
 
@@ -171,6 +178,9 @@ func (s *server) guard(lv level, h handler) http.Handler {
 		}
 		need := requiredScope(lv, r)
 		switch {
+		case id != nil && id.mcp && !mcpAllowed(r):
+			writeError(w, http.StatusForbidden, "tokens for the MCP service can read and change proxy hosts and read analytics, nothing else, and cannot delete")
+			return
 		case lv == levelPublic:
 		case id == nil:
 			w.Header().Set("WWW-Authenticate", `Bearer realm="ngmym"`)
@@ -237,6 +247,24 @@ func (s *server) identify(r *http.Request) (*identity, error) {
 		return nil, err
 	}
 	return &identity{User: u, Kind: "session", scopes: roleScopes(u), SessionID: hash}, nil
+}
+
+// mcpAllowed lists what an MCP token may reach: proxy hosts (no delete,
+// no cache purge), the certificates and access lists a host can refer to
+// (read), analytics, and its own account.
+func mcpAllowed(r *http.Request) bool {
+	p, read := r.URL.Path, r.Method == http.MethodGet || r.Method == http.MethodHead
+	switch {
+	case r.Method == http.MethodDelete:
+		return false
+	case p == "/api/v1/proxy-hosts" || strings.HasPrefix(p, "/api/v1/proxy-hosts/") && !strings.HasSuffix(p, "/purge-cache"):
+		return true
+	case read && (p == "/api/v1/certificates" || p == "/api/v1/access-lists" || p == "/api/v1/auth/me" || p == "/api/v1/nginx/options"):
+		return true
+	case p == "/api/graphql" || p == "/api/graphql/schema" || strings.HasPrefix(p, "/api/analytics/"):
+		return true
+	}
+	return false
 }
 
 // newIdentity builds the identity of a bearer credential: its scopes cut

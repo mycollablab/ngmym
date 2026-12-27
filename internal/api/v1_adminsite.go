@@ -92,12 +92,13 @@ func (s *server) adminSiteView(a store.AdminSite, ok bool) adminSiteView {
 // adminDomainTaken refuses a host that would claim the admin interface's name.
 func (s *server) adminDomainTaken(r *http.Request, domains []string) error {
 	a, ok := s.Store.AdminSite(r.Context())
-	if !ok {
-		return nil
-	}
+	m := s.Store.MCPSite(r.Context())
 	for _, d := range domains {
-		if d == a.FQDN {
+		if ok && strings.EqualFold(d, a.FQDN) {
 			return errors.Join(store.ErrDomainTaken, errors.New(d+" (the ngmym admin interface)"))
+		}
+		if m.Enabled && strings.EqualFold(d, m.FQDN) {
+			return errors.Join(store.ErrDomainTaken, errors.New(d+" (the ngmym MCP service)"))
 		}
 	}
 	return nil

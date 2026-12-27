@@ -141,6 +141,7 @@ type OAuthClient struct {
 	Scopes       []string `json:"scopes"`
 	Domains      []string `json:"domains"`
 	Enabled      bool     `json:"enabled"`
+	Dynamic      bool     `json:"dynamic"` // registered itself through the MCP address
 	CreatedBy    *int64   `json:"created_by"`
 	CreatedAt    int64    `json:"created_at"`
 	UpdatedAt    int64    `json:"updated_at"`
@@ -155,12 +156,12 @@ func (c OAuthClient) HasGrant(g string) bool {
 	return false
 }
 
-const clientCols = "id, client_id, name, secret_hash, redirect_uris, grants, scopes, domains, enabled, created_by, created_at, updated_at"
+const clientCols = "id, client_id, name, secret_hash, redirect_uris, grants, scopes, domains, enabled, dynamic, created_by, created_at, updated_at"
 
 func scanClient(row interface{ Scan(...any) error }) (OAuthClient, error) {
 	var c OAuthClient
 	var uris, grants, scopes, domains string
-	err := row.Scan(&c.ID, &c.ClientID, &c.Name, &c.SecretHash, &uris, &grants, &scopes, &domains, &c.Enabled, &c.CreatedBy, &c.CreatedAt, &c.UpdatedAt)
+	err := row.Scan(&c.ID, &c.ClientID, &c.Name, &c.SecretHash, &uris, &grants, &scopes, &domains, &c.Enabled, &c.Dynamic, &c.CreatedBy, &c.CreatedAt, &c.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, ErrNotFound
 	}
@@ -330,15 +331,16 @@ type RefreshToken struct {
 	Domains   []string
 	ExpiresAt int64
 	UsedAt    *int64
+	Resource  string // audience of its access tokens; "" for ngmym's API
 }
 
-func (s *Store) CreateRefreshToken(ctx context.Context, hash []byte, family, clientID string, userID int64, scopes, domains []string, expiresAt int64) error {
+func (s *Store) CreateRefreshToken(ctx context.Context, hash []byte, family, clientID string, userID int64, scopes, domains []string, expiresAt int64, resource string) error {
 	d := strings.Join(domains, ",")
 	if d == "" {
 		d = "*"
 	}
-	_, err := s.w.ExecContext(ctx, `INSERT INTO oauth_refresh_tokens (token_hash, family, client_id, user_id, scopes, domains, expires_at, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, hash, family, clientID, userID, strings.Join(scopes, " "), d, expiresAt, s.unix())
+	_, err := s.w.ExecContext(ctx, `INSERT INTO oauth_refresh_tokens (token_hash, family, client_id, user_id, scopes, domains, expires_at, created_at, resource)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, hash, family, clientID, userID, strings.Join(scopes, " "), d, expiresAt, s.unix(), resource)
 	return err
 }
 
@@ -353,8 +355,8 @@ func (s *Store) UseRefreshToken(ctx context.Context, hash []byte) (RefreshToken,
 	var t RefreshToken
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		var scopes, domains string
-		err := tx.QueryRowContext(ctx, `SELECT id, family, client_id, user_id, scopes, domains, expires_at, used_at FROM oauth_refresh_tokens WHERE token_hash = ?`, hash).
-			Scan(&t.ID, &t.Family, &t.ClientID, &t.UserID, &scopes, &domains, &t.ExpiresAt, &t.UsedAt)
+		err := tx.QueryRowContext(ctx, `SELECT id, family, client_id, user_id, scopes, domains, expires_at, used_at, resource FROM oauth_refresh_tokens WHERE token_hash = ?`, hash).
+			Scan(&t.ID, &t.Family, &t.ClientID, &t.UserID, &scopes, &domains, &t.ExpiresAt, &t.UsedAt, &t.Resource)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}

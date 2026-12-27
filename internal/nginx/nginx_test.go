@@ -1294,3 +1294,88 @@ func TestAdminSiteProtection(t *testing.T) {
 		t.Errorf("after the sign-in limit, pages: %d", code)
 	}
 }
+
+// TestMCPSite checks how nginx publishes the MCP service at its own name.
+func TestMCPSite(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	certID := int64(7)
+	if _, err := selfsigned.Ensure(filepath.Join(e.p.ConfDir, "certs", "7"), "mcp.example.com", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	// The MCP service stands in on its socket.
+	sock := filepath.Join(e.p.RunDir, "mcp.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Chmod(sock, 0o666)
+	mcpSrv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "mcp-service %s %s ip=%s", r.Method, r.URL.Path, r.Header.Get("X-Real-IP"))
+	})}
+	go mcpSrv.Serve(ln)
+	t.Cleanup(func() { mcpSrv.Close() })
+	if err := e.st.SetMCPSite(ctx, store.MCPSite{Enabled: true, FQDN: "mcp.example.com", Port: e.p.HTTPSPort, CertificateID: &certID}); err != nil {
+		t.Fatal(err)
+	}
+	if res := e.apply(); !res.OK() {
+		b, _ := os.ReadFile(filepath.Join(e.p.ConfDir, "live", "hosts", "001-mcp.conf"))
+		t.Fatalf("apply: %+v\n%s", res, b)
+	}
+	do := func(method, path, ua string) (int, string) {
+		t.Helper()
+		client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true,
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true, ServerName: "mcp.example.com"}}}
+		req, _ := http.NewRequest(method, fmt.Sprintf("https://127.0.0.1:%d%s", e.p.HTTPSPort, path), nil)
+		req.Host = "mcp.example.com"
+		req.Header.Set("User-Agent", ua)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	claude := "Claude-User (claude-code/2.0; +https://support.anthropic.com/)"
+	for _, x := range []struct{ method, path, want string }{
+		{"POST", "/mcp", "mcp-service POST /mcp ip=127.0.0.1"},
+		{"GET", "/.well-known/oauth-protected-resource", "mcp-service GET /.well-known/oauth-protected-resource"},
+		{"GET", "/dl/abc/top.csv", "mcp-service GET /dl/abc/top.csv"},
+		{"GET", "/.well-known/oauth-authorization-server", "ngmym-ui"},
+		{"POST", "/oauth/token", "ngmym-ui"},
+		{"POST", "/oauth/register", "ngmym-ui"},
+		{"GET", "/oauth/authorize", "ngmym-ui"},
+		{"POST", "/api/v1/auth/login", "ngmym-ui"},
+		{"GET", "/api/v1/oauth/authorize", "ngmym-ui"},
+		{"GET", "/", "ngmym-ui"},
+		{"GET", "/assets/index.js", "ngmym-ui"},
+	} {
+		if code, body := do(x.method, x.path, claude); code != 200 || !strings.HasPrefix(body, x.want) {
+			t.Errorf("%s %s: %d %q, want %q", x.method, x.path, code, body, x.want)
+		}
+	}
+	// The rest of the admin interface is not reachable at this name.
+	for _, p := range []string{"/api/v1/users", "/api/v1/proxy-hosts", "/api/graphql", "/metrics", "/cluster/v1/rpc", "/api/v1/setup"} {
+		if code, _ := do("GET", p, claude); code != 404 {
+			t.Errorf("GET %s at the MCP name: %d, want 404", p, code)
+		}
+	}
+	if code, _ := do("GET", "/mcp", "sqlmap/1.8"); code != 403 {
+		t.Errorf("scanner: %d", code)
+	}
+	if code, _ := do("POST", "/mcp", ""); code != 403 {
+		t.Errorf("no User-Agent: %d", code)
+	}
+
+	// An access list that no longer exists closes the site (except to this machine).
+	gone := int64(999)
+	e.st.SetMCPSite(ctx, store.MCPSite{Enabled: true, FQDN: "mcp.example.com", Port: e.p.HTTPSPort, CertificateID: &certID, AccessListID: &gone})
+	if res := e.apply(); !res.OK() {
+		t.Fatalf("apply: %+v", res)
+	}
+	b, _ := os.ReadFile(filepath.Join(e.p.ConfDir, "live", "hosts", "001-mcp.conf"))
+	if !strings.Contains(string(b), "deny all;") {
+		t.Errorf("a missing access list did not close the site:\n%s", b)
+	}
+}

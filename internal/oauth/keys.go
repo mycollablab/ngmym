@@ -185,27 +185,32 @@ type AccessClaims struct {
 	Domains  []string `json:"ngmym_domains,omitempty"`
 }
 
-// NewAccessToken signs an access token.
-func (k *Keys) NewAccessToken(ctx context.Context, issuer, subject, clientID, scope string, domains []string, now time.Time) (string, error) {
+// NewAccessToken signs an access token for an audience: Audience (ngmym's
+// API) when audience is "", otherwise that resource (the MCP address).
+func (k *Keys) NewAccessToken(ctx context.Context, issuer, subject, clientID, scope string, domains []string, audience string, now time.Time) (string, error) {
 	jti := make([]byte, 12)
 	rand.Read(jti)
+	if audience == "" {
+		audience = Audience
+	}
 	return k.Sign(ctx, "at+jwt", jwt.Claims{
-		Issuer: issuer, Subject: subject, Audience: jwt.Audience{Audience},
+		Issuer: issuer, Subject: subject, Audience: jwt.Audience{audience},
 		IssuedAt: jwt.NewNumericDate(now), NotBefore: jwt.NewNumericDate(now.Add(-time.Minute)),
 		Expiry: jwt.NewNumericDate(now.Add(AccessTTL)), ID: base64.RawURLEncoding.EncodeToString(jti),
 	}, AccessClaims{ClientID: clientID, Scope: scope, Domains: domains})
 }
 
-// ParseAccessToken checks an access token and returns its claims. The
-// issuer is not compared: in a cluster each node has its own address, and
-// only ngmym nodes hold the signing key.
-func (k *Keys) ParseAccessToken(ctx context.Context, token string, now time.Time) (jwt.Claims, AccessClaims, error) {
+// ParseAccessToken checks an access token and returns its claims. Its
+// audience must be ngmym's API or one of the extra audiences given (the MCP
+// address). The issuer is not compared: in a cluster each node has its own
+// address, and only ngmym nodes hold the signing key.
+func (k *Keys) ParseAccessToken(ctx context.Context, token string, now time.Time, extra ...string) (jwt.Claims, AccessClaims, error) {
 	var std jwt.Claims
 	var ac AccessClaims
 	if err := k.Verify(ctx, token, "at+jwt", &std, &ac); err != nil {
 		return std, ac, err
 	}
-	if err := std.ValidateWithLeeway(jwt.Expected{AnyAudience: jwt.Audience{Audience}, Time: now}, 30*time.Second); err != nil {
+	if err := std.ValidateWithLeeway(jwt.Expected{AnyAudience: append(jwt.Audience{Audience}, extra...), Time: now}, 30*time.Second); err != nil {
 		return std, ac, err
 	}
 	if std.Issuer == "" || std.Subject == "" {

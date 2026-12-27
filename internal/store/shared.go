@@ -52,7 +52,7 @@ var sharedTables = []struct {
 
 // localSetting reports whether a settings key belongs to this node alone.
 func localSetting(key string) bool {
-	return key == adminSiteKey || key == "auth.setup_token_hash" || strings.HasPrefix(key, "cluster.local.")
+	return key == adminSiteKey || key == mcpSiteKey || key == "auth.setup_token_hash" || strings.HasPrefix(key, "cluster.local.")
 }
 
 // SharedTable is the content of one table: column names and rows.
