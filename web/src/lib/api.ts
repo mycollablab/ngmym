@@ -66,7 +66,7 @@ export interface IdentityProvider {
 }
 export interface OAuthClient {
   id: number; client_id: string; name: string; confidential: boolean; redirect_uris: string[]; grants: string[];
-  scopes: string[]; domains: string[]; enabled: boolean; created_at: number; updated_at: number;
+  scopes: string[]; domains: string[]; enabled: boolean; dynamic?: boolean; created_at: number; updated_at: number;
 }
 export interface StaticFile { path: string; body: string }
 

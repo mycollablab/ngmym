@@ -503,6 +503,7 @@ type Config struct {
 	Admin        *AdminSite   // nil: the admin interface is not published through nginx
 	Defaults     NginxOptions // server-wide nginx options
 	BotSecret    string       // signs bot challenge cookies; "" until a host uses the challenge
+	MCP          *MCPSite     // nil: the MCP service is not published on this node
 }
 
 // AdminSite is how ngmym's own interface is published through nginx.
@@ -563,5 +564,8 @@ func (s *Store) Snapshot(ctx context.Context) (Config, error) {
 	}
 	c.Defaults = s.NginxDefaults(ctx)
 	c.BotSecret = s.BotSecret(ctx)
+	if m := s.MCPSite(ctx); m.Published() {
+		c.MCP = &m
+	}
 	return c, err
 }

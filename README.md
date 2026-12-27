@@ -172,6 +172,8 @@ sets up. To build from source, see [Building](#building).
   with scoped tokens and OAuth 2.0.
 - **Single sign-on** through any OpenID Connect provider, and ngmym as an
   OAuth 2.0 / OpenID Connect provider for other applications.
+- **MCP service** for AI assistants: proxy hosts and analytics as two tools,
+  with OAuth sign-in at its own address.
 
 ## Requirements
 
@@ -478,6 +480,29 @@ Discovery is at `/.well-known/openid-configuration`. Access tokens are JWTs
 signed with ES256, valid 15 minutes, and checked by every node of a cluster.
 Disabling an application or a user ends their tokens at once. Users see and
 withdraw the applications they allowed under Settings.
+
+## MCP service
+
+ngmym can publish an MCP server so AI assistants (Claude, ChatGPT, IDEs)
+can work with it. Turn it on under **Server, MCP service**: give it a name
+of its own that points at this server (such as `mcp.example.com`), a
+certificate for that name, and who may reach it. Clients then connect to
+`https://mcp.example.com/mcp`.
+
+- Two tools, kept small for the model's context: **config** lists, reads,
+  creates and changes proxy hosts and turns them on or off (it never deletes
+  one), and **analytics** queries traffic data through GraphQL. Field notes
+  and the GraphQL guide are only sent when the model asks for them, and large
+  results come back as download links (valid 10 minutes) instead of text.
+- Sign-in is OAuth at the MCP address itself: the client registers itself
+  (dynamic client registration), the person signs in with their ngmym account
+  (or an identity provider) and allows it. The assistant can then do what the
+  person's roles allow, within the two tools: tokens issued for the MCP
+  address only reach proxy hosts and analytics, and never delete.
+- At the MCP name nginx only passes on the MCP endpoint, sign-in, consent and
+  the OAuth endpoints; the rest of the admin interface answers "not found".
+- It runs as its own process (`ngmym mcp serve`), which ngmym starts,
+  restarts if it stops, and ends when the service is turned off.
 
 ## Static hosts
 

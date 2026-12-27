@@ -179,7 +179,7 @@
             <tr class:off={!c.enabled}>
               <td style="font-weight:600">{c.name}{#if !c.enabled} <span class="muted">(disabled)</span>{/if}</td>
               <td class="mono small">{c.client_id}</td>
-              <td>{c.grants.includes('client_credentials') ? 'Machine' : ''}{c.grants.length > 1 ? ' + ' : ''}{c.grants.includes('authorization_code') ? (c.confidential ? 'Web app' : 'Public app (PKCE)') : ''}</td>
+              <td>{#if c.dynamic}MCP client (registered itself){:else}{c.grants.includes('client_credentials') ? 'Machine' : ''}{c.grants.length > 1 ? ' + ' : ''}{c.grants.includes('authorization_code') ? (c.confidential ? 'Web app' : 'Public app (PKCE)') : ''}{/if}</td>
               <td class="small">{c.scopes.join(' ')}</td>
               <td class="muted">{dateTime(c.updated_at)}</td>
               <td class="actions">

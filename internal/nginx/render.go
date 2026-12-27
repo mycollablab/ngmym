@@ -510,6 +510,37 @@ func Render(p Params, cfg store.Config) (Files, error) {
 		}
 	}
 
+	// The MCP service, at its own name (needs its certificate on disk).
+	mcpServed := false
+	if m := cfg.MCP; m != nil && p.AdminUpstream != "" {
+		if t := p.tls(m.CertificateID, true); t.TLS {
+			var allow []store.AccessRule
+			if m.AccessListID != nil {
+				switch l := lists[*m.AccessListID]; {
+				case l == nil:
+					// The list is gone: fail closed rather than open.
+					allow = []store.AccessRule{{Action: "deny", CIDR: "all"}}
+				case len(l.Rules) > 0:
+					allow = l.Rules
+					if allow[len(allow)-1].CIDR != "all" {
+						allow = append(allow[:len(allow):len(allow)], store.AccessRule{Action: "deny", CIDR: "all"})
+					}
+				}
+			}
+			if err := exec("hosts/001-mcp.conf", "mcp_site.conf.tmpl", struct {
+				P                                Params
+				Site                             store.MCPSite
+				CertDir, Socket                  string
+				Global                           tlsData
+				Allow                            []store.AccessRule
+				Rate, Burst, AuthRate, AuthBurst int
+			}{p, *m, t.CertDir, filepath.Join(p.RunDir, "mcp.sock"), tlsData{}.global(cfg.Defaults), allow, 20, 100, adminAuthRate, adminAuthBurst}); err != nil {
+				return nil, err
+			}
+			mcpServed = true
+		}
+	}
+
 	var streams []store.Stream
 	for _, st := range cfg.Streams {
 		if st.Enabled {
@@ -528,7 +559,7 @@ func Render(p Params, cfg store.Config) (Files, error) {
 		realIPHeader = *h
 	}
 	bots := ""
-	if anyBots(cfg.ProxyHosts) || adminServed {
+	if anyBots(cfg.ProxyHosts) || adminServed || mcpServed {
 		bots = botHTTPConf(p.ConfDir)
 	}
 	if err := exec("http.conf", "http.conf.tmpl", struct {

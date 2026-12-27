@@ -31,6 +31,7 @@ import (
 	"github.com/mycollablab/ngmym/internal/config"
 	"github.com/mycollablab/ngmym/internal/enrich"
 	"github.com/mycollablab/ngmym/internal/ingest"
+	"github.com/mycollablab/ngmym/internal/mcpsvc"
 	"github.com/mycollablab/ngmym/internal/nginx"
 	"github.com/mycollablab/ngmym/internal/secrets"
 	"github.com/mycollablab/ngmym/internal/selfsigned"
@@ -224,6 +225,19 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 		})
 	}
 	g.Go(func() error { return node.Run(gctx) })
+	// The MCP service: a child process while it is published (see mcpsvc).
+	var mcpSup *mcpsvc.Supervisor
+	if applier != nil {
+		mcpSup = mcpsvc.NewSupervisor(func(ctx context.Context) []string {
+			m := st.MCPSite(ctx)
+			if !m.Published() {
+				return nil
+			}
+			return []string{"mcp", "serve", "--socket", filepath.Join(cfg.RunDir, "mcp.sock"), "--group", cfg.SocketGroup,
+				"--api", AdminUpstream(cfg.RunDir), "--url", m.URL()}
+		}, log)
+		g.Go(func() error { return mcpSup.Run(gctx) })
+	}
 	if botMgr != nil && applier != nil {
 		g.Go(func() error { return botMgr.Run(gctx) })
 		// nginx passes challenge requests to ngmym through this socket.
@@ -275,6 +289,7 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 			Visitors:       visitors,
 			Bots:           botMgr,
 			Box:            box,
+			MCP:            mcpSup,
 			WriterStats:    writerStats,
 			IngestStats:    ingestStats,
 			Retention:      retention,

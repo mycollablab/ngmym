@@ -41,7 +41,8 @@ func (s *server) registerAuth() {
 			HasPassword bool     `json:"has_password"`
 			Via         string   `json:"via"`
 			Scopes      []string `json:"scopes"`
-		}{id.User, id.User.PasswordHash != "", id.Kind, sortedScopes(id.scopes)})
+			MCP         bool     `json:"mcp"` // a token issued for the MCP address
+		}{id.User, id.User.PasswordHash != "", id.Kind, sortedScopes(id.scopes), id.mcp})
 	}))
 	s.mux.Handle("POST /api/v1/auth/password", s.guard(levelAuth, s.changePassword))
 

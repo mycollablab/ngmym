@@ -22,6 +22,7 @@ import (
 	"github.com/mycollablab/ngmym/internal/auth"
 	"github.com/mycollablab/ngmym/internal/config"
 	"github.com/mycollablab/ngmym/internal/install"
+	"github.com/mycollablab/ngmym/internal/mcpsvc"
 	"github.com/mycollablab/ngmym/internal/npmimport"
 	"github.com/mycollablab/ngmym/internal/secrets"
 	"github.com/mycollablab/ngmym/internal/store"
@@ -80,6 +81,8 @@ func main() {
 		}
 	case "admin-access":
 		err = adminAccess(ctx, args)
+	case "mcp":
+		err = runMCP(ctx, args)
 	case "upgrade":
 		err = runUpgrade(ctx, args)
 	case "import":
@@ -649,4 +652,25 @@ func runUpgrade(ctx context.Context, args []string) error {
 		return errors.New("ngmym upgrade must run as root (try: sudo ngmym upgrade)")
 	}
 	return upgrade.Run(ctx, upgrade.Options{Channel: channel, Current: version, Lite: !analytics.Available, DataDir: cfg.DataDir, NginxBin: cfg.Nginx.Bin, Out: os.Stdout})
+}
+
+// runMCP runs the MCP service. ngmym starts it ("ngmym mcp serve ...") and
+// supervises it while the service is enabled in the interface.
+func runMCP(ctx context.Context, args []string) error {
+	const use = "usage: ngmym mcp serve --socket PATH --api unix:PATH|http://HOST:PORT --url https://NAME/mcp [--group GROUP]"
+	if len(args) == 0 || args[0] != "serve" {
+		return usageError(use)
+	}
+	fs := flag.NewFlagSet("ngmym mcp serve", flag.ContinueOnError)
+	var opt mcpsvc.Options
+	fs.StringVar(&opt.Socket, "socket", "", "unix socket nginx connects to")
+	fs.StringVar(&opt.Group, "group", "", "group given access to the socket")
+	fs.StringVar(&opt.API, "api", "", "ngmym's API")
+	fs.StringVar(&opt.PublicURL, "url", "", "the MCP address clients connect to")
+	if err := fs.Parse(args[1:]); err != nil {
+		return usageError(use)
+	}
+	opt.Version = version
+	opt.Log = slog.New(slog.NewTextHandler(os.Stderr, nil))
+	return mcpsvc.Serve(ctx, opt)
 }

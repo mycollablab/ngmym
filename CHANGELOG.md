@@ -7,6 +7,16 @@ binaries are attached to each release.
 
 Nothing yet.
 
+## v0.1.9
+
+- MCP service for AI assistants (Server, MCP service): published at a name
+  of its own, with two tools: config (read, create and change proxy hosts,
+  turn them on or off; never delete) and analytics (GraphQL, with large
+  results as download links valid 10 minutes). Clients register themselves and people sign in
+  with OAuth at the MCP address; tokens for it only reach proxy hosts and
+  analytics. It runs as its own process that ngmym starts and watches.
+- Applications registered by MCP clients are listed under Sign-in and OAuth.
+
 ## v0.1.8
 
 - The admin interface is listed first on the Proxy hosts page, read-only,

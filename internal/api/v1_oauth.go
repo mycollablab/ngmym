@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -35,6 +36,15 @@ const (
 // issuer is the address ngmym is reached at: the admin interface's name
 // when it is published through nginx, otherwise the address of the request.
 func (s *server) issuer(r *http.Request) string {
+	if m := s.Store.MCPSite(r.Context()); m.Published() {
+		host, _, err := net.SplitHostPort(r.Host)
+		if err != nil {
+			host = r.Host
+		}
+		if strings.EqualFold(host, m.FQDN) {
+			return m.Origin()
+		}
+	}
 	if a, ok := s.Store.AdminSite(r.Context()); ok && a.FQDN != "" {
 		host := a.FQDN
 		if net.ParseIP(host) != nil && strings.Contains(host, ":") {
@@ -52,6 +62,14 @@ func (s *server) issuer(r *http.Request) string {
 	return scheme + "://" + r.Host
 }
 
+// mcpResource is the MCP address while the MCP service is published, "".
+func (s *server) mcpResource(ctx context.Context) string {
+	if m := s.Store.MCPSite(ctx); m.Published() {
+		return m.URL()
+	}
+	return ""
+}
+
 // identifyAccessToken resolves an OAuth access token. A token whose client
 // was disabled or deleted, or whose user was disabled, is refused at once,
 // though it has not expired.
@@ -59,10 +77,16 @@ func (s *server) identifyAccessToken(ctx context.Context, tok string) (*identity
 	if s.keys == nil {
 		return nil, nil
 	}
-	std, ac, err := s.keys.ParseAccessToken(ctx, tok, s.Now())
+	var extra []string
+	mcp := s.mcpResource(ctx)
+	if mcp != "" {
+		extra = append(extra, mcp)
+	}
+	std, ac, err := s.keys.ParseAccessToken(ctx, tok, s.Now(), extra...)
 	if err != nil {
 		return nil, nil
 	}
+	viaMCP := mcp != "" && slices.Contains([]string(std.Audience), mcp)
 	c, err := s.Store.OAuthClient(ctx, ac.ClientID)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, nil
@@ -80,7 +104,9 @@ func (s *server) identifyAccessToken(ctx context.Context, tok string) (*identity
 		}
 		// The client acts for itself: what an administrator granted it.
 		stand := store.User{ID: 0, Name: c.Name, Email: "client:" + c.ClientID, IsAdmin: true, Scope: []string{"*"}}
-		return newIdentity(stand, "client", c.ClientID, granted, ac.Domains), nil
+		id := newIdentity(stand, "client", c.ClientID, granted, ac.Domains)
+		id.mcp = viaMCP
+		return id, nil
 	}
 	sub, ok := strings.CutPrefix(std.Subject, "user:")
 	uid, err := strconv.ParseInt(sub, 10, 64)
@@ -94,7 +120,9 @@ func (s *server) identifyAccessToken(ctx context.Context, tok string) (*identity
 	if err != nil {
 		return nil, err
 	}
-	return newIdentity(u, "oauth", c.ClientID, granted, ac.Domains), nil
+	id := newIdentity(u, "oauth", c.ClientID, granted, ac.Domains)
+	id.mcp = viaMCP
+	return id, nil
 }
 
 // cors lets browser applications on other sites call the OAuth endpoints.
@@ -128,7 +156,7 @@ func (s *server) registerOAuth() {
 		for _, x := range IdentityScopes {
 			perm = append(perm, x.Name)
 		}
-		writeJSON(w, http.StatusOK, map[string]any{
+		doc := map[string]any{
 			"issuer":                                         iss,
 			"authorization_endpoint":                         iss + "/oauth/authorize",
 			"token_endpoint":                                 iss + "/oauth/token",
@@ -146,7 +174,11 @@ func (s *server) registerOAuth() {
 			"id_token_signing_alg_values_supported":          []string{"ES256"},
 			"claims_supported":                               []string{"sub", "iss", "aud", "exp", "iat", "auth_time", "nonce", "name", "email"},
 			"authorization_response_iss_parameter_supported": true,
-		})
+		}
+		if s.mcpResource(r.Context()) != "" {
+			doc["registration_endpoint"] = iss + "/oauth/register"
+		}
+		writeJSON(w, http.StatusOK, doc)
 	})
 	s.mux.HandleFunc("GET /.well-known/oauth-authorization-server", discovery)
 	s.mux.HandleFunc("GET /.well-known/openid-configuration", discovery)
@@ -169,6 +201,7 @@ func (s *server) registerOAuth() {
 	s.mux.HandleFunc("GET /oauth/authorize", s.authorize)
 	s.mux.HandleFunc("POST /oauth/token", cors(s.token))
 	s.mux.HandleFunc("POST /oauth/revoke", cors(s.revoke))
+	s.mux.HandleFunc("POST /oauth/register", cors(s.register))
 	s.mux.HandleFunc("GET /oauth/userinfo", cors(s.userinfo))
 	s.mux.HandleFunc("POST /oauth/userinfo", cors(s.userinfo))
 	s.mux.HandleFunc("OPTIONS /oauth/", cors(func(http.ResponseWriter, *http.Request) {}))
@@ -235,6 +268,7 @@ type authzRequest struct {
 	State       string `json:"st,omitempty"`
 	Challenge   string `json:"pc"`
 	Nonce       string `json:"n,omitempty"`
+	Resource    string `json:"rs,omitempty"` // RFC 8707: the MCP address, or "" for ngmym's API
 	Expires     int64  `json:"e"`
 }
 
@@ -247,6 +281,7 @@ type authzCode struct {
 	Challenge   string `json:"pc"`
 	Nonce       string `json:"n,omitempty"`
 	AuthTime    int64  `json:"at"`
+	Resource    string `json:"rs,omitempty"`
 	Expires     int64  `json:"e"`
 }
 
@@ -305,6 +340,29 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request) {
 		s.authorizeError(w, r, redirect, state, "invalid_scope", err.Error())
 		return
 	}
+	if len(scopes) == 0 {
+		// No scope asked for (common with MCP clients): what the client may get.
+		scopes = slices.Clone(c.Scopes)
+	}
+	// RFC 8707: tokens for the MCP address are only for MCP. Clients that
+	// registered through it always get those.
+	resource := q.Get("resource")
+	mcp := s.mcpResource(r.Context())
+	if c.Dynamic && resource == "" {
+		resource = mcp
+	}
+	switch {
+	case resource == "":
+	case mcp != "" && strings.TrimSuffix(resource, "/") == mcp:
+		resource = mcp
+	default:
+		s.authorizeError(w, r, redirect, state, "invalid_target", "unknown resource")
+		return
+	}
+	if c.Dynamic && resource == "" {
+		s.authorizeError(w, r, redirect, state, "invalid_target", "the MCP service is not published")
+		return
+	}
 	for _, sc := range scopes {
 		if isPermissionScope(sc) && !slices.Contains(c.Scopes, sc) {
 			s.authorizeError(w, r, redirect, state, "invalid_scope", "the client may not ask for "+sc)
@@ -320,7 +378,7 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req, err := oauth.Seal(s.Box, authzPurpose, authzRequest{ClientID: c.ClientID, RedirectURI: redirect, Scope: strings.Join(scopes, " "),
-		State: state, Challenge: challenge, Nonce: q.Get("nonce"), Expires: s.Now().Add(authzTTL).Unix()})
+		State: state, Challenge: challenge, Nonce: q.Get("nonce"), Resource: resource, Expires: s.Now().Add(authzTTL).Unix()})
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
@@ -431,7 +489,7 @@ func (s *server) consentAnswer(w http.ResponseWriter, r *http.Request, id *ident
 	granted := grantable(id.User, strings.Fields(a.Scope))
 	now := s.Now()
 	code, err := oauth.Seal(s.Box, codePurpose, authzCode{ID: randomID(), ClientID: c.ClientID, UserID: id.User.ID, Scope: strings.Join(granted, " "),
-		RedirectURI: a.RedirectURI, Challenge: a.Challenge, Nonce: a.Nonce, AuthTime: now.Unix(), Expires: now.Add(codeTTL).Unix()})
+		RedirectURI: a.RedirectURI, Challenge: a.Challenge, Nonce: a.Nonce, AuthTime: now.Unix(), Resource: a.Resource, Expires: now.Add(codeTTL).Unix()})
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -536,14 +594,14 @@ func limitOf(c store.OAuthClient) []string {
 }
 
 // issue writes a token response for a user (or a client when u is nil).
-func (s *server) issue(w http.ResponseWriter, r *http.Request, c store.OAuthClient, u *store.User, scopes []string, family, nonce string, authTime int64) {
+func (s *server) issue(w http.ResponseWriter, r *http.Request, c store.OAuthClient, u *store.User, scopes []string, family, nonce string, authTime int64, resource string) {
 	ctx, now, iss := r.Context(), s.Now(), s.issuer(r)
 	subject := "client:" + c.ClientID
 	if u != nil {
 		subject = "user:" + strconv.FormatInt(u.ID, 10)
 	}
 	scope := strings.Join(scopes, " ")
-	at, err := s.keys.NewAccessToken(ctx, iss, subject, c.ClientID, scope, limitOf(c), now)
+	at, err := s.keys.NewAccessToken(ctx, iss, subject, c.ClientID, scope, limitOf(c), resource, now)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -558,7 +616,7 @@ func (s *server) issue(w http.ResponseWriter, r *http.Request, c store.OAuthClie
 		if family == "" {
 			family = randomID()
 		}
-		if err := s.Store.CreateRefreshToken(ctx, hash, family, c.ClientID, u.ID, scopes, c.Domains, now.Add(refreshTTL).Unix()); err != nil {
+		if err := s.Store.CreateRefreshToken(ctx, hash, family, c.ClientID, u.ID, scopes, c.Domains, now.Add(refreshTTL).Unix(), resource); err != nil {
 			s.fail(w, err)
 			return
 		}
@@ -614,7 +672,11 @@ func (s *server) tokenFromCode(w http.ResponseWriter, r *http.Request, c store.O
 		invalid("the user can no longer sign in")
 		return
 	}
-	s.issue(w, r, c, &u, strings.Fields(code.Scope), "", code.Nonce, code.AuthTime)
+	if res := r.PostForm.Get("resource"); res != "" && strings.TrimSuffix(res, "/") != code.Resource {
+		writeTokenError(w, tokenError{http.StatusBadRequest, "invalid_target", "resource does not match the authorization request"})
+		return
+	}
+	s.issue(w, r, c, &u, strings.Fields(code.Scope), "", code.Nonce, code.AuthTime, code.Resource)
 }
 
 func (s *server) tokenFromRefresh(w http.ResponseWriter, r *http.Request, c store.OAuthClient) {
@@ -659,7 +721,11 @@ func (s *server) tokenFromRefresh(w http.ResponseWriter, r *http.Request, c stor
 			scopes = append(scopes, ScopeOfflineAccess) // keep the refresh chain going
 		}
 	}
-	s.issue(w, r, c, &u, scopes, t.Family, "", 0)
+	if t.Resource != "" && t.Resource != s.mcpResource(r.Context()) {
+		invalid("the MCP service this token was for is no longer published")
+		return
+	}
+	s.issue(w, r, c, &u, scopes, t.Family, "", 0, t.Resource)
 }
 
 func (s *server) tokenForClient(w http.ResponseWriter, r *http.Request, c store.OAuthClient) {
@@ -687,7 +753,95 @@ func (s *server) tokenForClient(w http.ResponseWriter, r *http.Request, c store.
 		}
 		scopes = asked
 	}
-	s.issue(w, r, c, nil, scopes, "", "", 0)
+	resource := ""
+	if res := r.PostForm.Get("resource"); res != "" {
+		if mcp := s.mcpResource(r.Context()); mcp == "" || strings.TrimSuffix(res, "/") != mcp {
+			writeTokenError(w, tokenError{http.StatusBadRequest, "invalid_target", "unknown resource"})
+			return
+		}
+		resource = s.mcpResource(r.Context())
+	}
+	s.issue(w, r, c, nil, scopes, "", "", 0, resource)
+}
+
+// MCPScopes are what clients that register through the MCP address may get.
+var MCPScopes = []string{ScopeAnalyticsRead, ScopeHostsRead, ScopeHostsWrite, ScopeOfflineAccess}
+
+// register is RFC 7591 dynamic client registration, open only while the
+// MCP service is published: MCP clients register themselves with just the
+// MCP address. They become public clients (PKCE, no secret) limited to the
+// MCP scopes; users still sign in and consent, and their tokens only work
+// for MCP (see identity.mcp).
+func (s *server) register(w http.ResponseWriter, r *http.Request) {
+	fail := func(status int, code, desc string) {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, status, map[string]string{"error": code, "error_description": desc})
+	}
+	if s.keys == nil || s.mcpResource(r.Context()) == "" {
+		fail(http.StatusNotFound, "invalid_request", "client registration is only open while the MCP service is published")
+		return
+	}
+	ip := "register:" + clientIP(r)
+	if !s.ipLimit.Allowed(ip, s.Now()) {
+		fail(http.StatusTooManyRequests, "invalid_request", auth.ErrRateLimited.Error())
+		return
+	}
+	// Every registration counts against the address, so a flood of
+	// registrations is cut off like a flood of wrong passwords.
+	s.ipLimit.Fail(ip, s.Now())
+	var in struct {
+		RedirectURIs            []string `json:"redirect_uris"`
+		ClientName              string   `json:"client_name"`
+		TokenEndpointAuthMethod string   `json:"token_endpoint_auth_method"`
+		GrantTypes              []string `json:"grant_types"`
+		ResponseTypes           []string `json:"response_types"`
+		Scope                   string   `json:"scope"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		fail(http.StatusBadRequest, "invalid_client_metadata", "the body must be a JSON object")
+		return
+	}
+	if in.TokenEndpointAuthMethod != "" && in.TokenEndpointAuthMethod != "none" {
+		fail(http.StatusBadRequest, "invalid_client_metadata", "only public clients (token_endpoint_auth_method none, with PKCE) can register")
+		return
+	}
+	for _, g := range in.GrantTypes {
+		if g != "authorization_code" && g != "refresh_token" {
+			fail(http.StatusBadRequest, "invalid_client_metadata", "grant types are authorization_code and refresh_token")
+			return
+		}
+	}
+	if len(in.RedirectURIs) == 0 || len(in.RedirectURIs) > 10 {
+		fail(http.StatusBadRequest, "invalid_redirect_uri", "give one to ten redirect_uris")
+		return
+	}
+	for _, u := range in.RedirectURIs {
+		if !redirectAllowed(u) {
+			fail(http.StatusBadRequest, "invalid_redirect_uri", "redirect URIs must be https://, http://localhost or a private-use scheme, without a #fragment")
+			return
+		}
+	}
+	name := strings.TrimSpace(in.ClientName)
+	if name == "" {
+		name = "MCP client"
+	}
+	if len(name) > 80 {
+		name = name[:80]
+	}
+	c, err := s.Store.CreateDynamicClient(r.Context(), store.OAuthClient{ClientID: "ngmym_c_" + randomID()[:22], Name: name + " (MCP)",
+		RedirectURIs: in.RedirectURIs, Grants: []string{"authorization_code"}, Scopes: MCPScopes, Domains: []string{"*"}, Enabled: true})
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.Store.Audit(r.Context(), 0, "register", "oauth_client", c.ID, map[string]any{"name": c.Name, "redirect_uris": c.RedirectURIs, "ip": clientIP(r)})
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"client_id": c.ClientID, "client_id_issued_at": c.CreatedAt, "client_name": c.Name, "redirect_uris": c.RedirectURIs,
+		"grant_types": []string{"authorization_code", "refresh_token"}, "response_types": []string{"code"},
+		"token_endpoint_auth_method": "none", "scope": strings.Join(MCPScopes, " "),
+	})
 }
 
 func (s *server) revoke(w http.ResponseWriter, r *http.Request) {
