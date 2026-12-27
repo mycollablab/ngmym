@@ -17,7 +17,7 @@
   async function loadProviders() {
     try {
       const r = await get<{ providers: IdentityProvider[]; callback?: string }>('/api/v1/auth/providers');
-      providers = r.providers.map((p) => ({ ...p, client_secret: '' }));
+      providers = (r.providers ?? []).map((p) => ({ ...p, client_secret: '' }));
       callback = r.callback ?? '';
     } catch (e) {
       error = errorText(e);
@@ -34,7 +34,7 @@
     try {
       const body = providers.map((p) => ({ ...p, client_secret: p.client_secret || undefined }));
       const r = await put<{ providers: IdentityProvider[]; callback?: string }>('/api/v1/auth/providers', body);
-      providers = r.providers.map((p) => ({ ...p, client_secret: '' }));
+      providers = (r.providers ?? []).map((p) => ({ ...p, client_secret: '' }));
       toast('Identity providers saved.');
     } catch (e) {
       provError = errorText(e);
@@ -48,7 +48,9 @@
   let catalog = $state<ScopeCatalog | null>(null);
   async function loadClients() {
     try {
-      [clients, catalog] = await Promise.all([get<OAuthClient[]>('/api/v1/oauth/clients'), get<ScopeCatalog>('/api/v1/oauth/scopes')]);
+      const [c, cat] = await Promise.all([get<OAuthClient[]>('/api/v1/oauth/clients'), get<ScopeCatalog>('/api/v1/oauth/scopes')]);
+      clients = c ?? [];
+      catalog = cat;
     } catch (e) {
       error = errorText(e);
     }

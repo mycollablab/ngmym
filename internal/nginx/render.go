@@ -475,7 +475,9 @@ func Render(p Params, cfg store.Config) (Files, error) {
 	}
 
 	// The admin interface. It needs a certificate on disk: an assigned one,
-	// or the self-signed one ngmym keeps in certs/admin.
+	// or the self-signed one ngmym keeps in certs/admin. Its protection uses
+	// the bot lookups of http.conf.
+	adminServed := false
 	if a := cfg.Admin; a != nil && p.AdminUpstream != "" {
 		certDir := p.AdminCertDir()
 		if t := p.tls(a.CertificateID, true); t.TLS {
@@ -498,10 +500,13 @@ func Render(p Params, cfg store.Config) (Files, error) {
 				PlainRedirect bool
 				Global        tlsData
 				// Allow: the address rules that guard the interface; nil = open.
-				Allow []store.AccessRule
-			}{p, *a, certDir, ips, net.ParseIP(a.FQDN) == nil, tlsData{}.global(cfg.Defaults), store.AdminRules(*a, cfg.AccessLists)}); err != nil {
+				Allow    []store.AccessRule
+				HTTPConf string
+				Protect  adminProtect
+			}{p, *a, certDir, ips, net.ParseIP(a.FQDN) == nil, tlsData{}.global(cfg.Defaults), store.AdminRules(*a, cfg.AccessLists), adminHTTP(), adminProtect{}}); err != nil {
 				return nil, err
 			}
+			adminServed = true
 		}
 	}
 
@@ -523,7 +528,7 @@ func Render(p Params, cfg store.Config) (Files, error) {
 		realIPHeader = *h
 	}
 	bots := ""
-	if anyBots(cfg.ProxyHosts) {
+	if anyBots(cfg.ProxyHosts) || adminServed {
 		bots = botHTTPConf(p.ConfDir)
 	}
 	if err := exec("http.conf", "http.conf.tmpl", struct {

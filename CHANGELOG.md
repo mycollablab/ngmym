@@ -7,6 +7,20 @@ binaries are attached to each release.
 
 Nothing yet.
 
+## v0.1.8
+
+- The admin interface is listed first on the Proxy hosts page, read-only,
+  with everything that protects it ("View").
+- The admin interface now gets the strictest protection, fixed: bot types
+  that have no business there are blocked (crawlers, scanners, requests
+  without a User-Agent; scripts and API clients stay allowed), probe paths
+  are dropped, addresses banned by automatic bans are refused, sign-in and
+  token requests are limited to 10 a minute per address (all requests to 30
+  a second), unusual request methods are refused, the nginx version is
+  hidden, and search engines are told not to index it.
+- Fix: the Sign-in and OAuth page failed to open ("A.providers is null") on
+  a server without identity providers.
+
 ## v0.1.7
 
 - API scopes: every request needs one (`hosts`, `certs`, `nginx`, `bots`,
