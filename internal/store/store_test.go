@@ -59,7 +59,7 @@ func TestMigrationsAndReopen(t *testing.T) {
 		t.Errorf("retention after reopen: %d", got)
 	}
 	var v int
-	if err := s.r.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 8 {
+	if err := s.r.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 9 {
 		t.Errorf("user_version = %d, %v", v, err)
 	}
 }

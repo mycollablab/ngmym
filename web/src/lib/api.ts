@@ -50,7 +50,24 @@ export function errorText(e: unknown): string {
 
 // ---- API shapes ----
 
-export interface User { id: number; email: string; name: string; is_admin: boolean; disabled: boolean; created_at: number; roles: string[]; scope: string[] }
+export interface User {
+  id: number; email: string; name: string; is_admin: boolean; disabled: boolean; created_at: number; roles: string[]; scope: string[];
+  // From /api/v1/auth/me: whether a password is set, how this session was made, and what it may do.
+  has_password?: boolean; via?: string; scopes?: string[];
+}
+
+// ---- OAuth, OpenID Connect and scopes ----
+export interface ScopeInfo { name: string; label: string }
+export interface ScopeCatalog { permission: ScopeInfo[]; identity: ScopeInfo[]; mine: string[] }
+export interface UserIdentity { id: number; user_id: number; provider: string; subject: string; email: string; created_at: number }
+export interface UserConsent { client_id: string; client_name: string; scopes: string[]; created_at: number }
+export interface IdentityProvider {
+  id: string; label: string; issuer: string; client_id: string; client_secret?: string; scopes?: string[]; enabled: boolean; has_secret?: boolean;
+}
+export interface OAuthClient {
+  id: number; client_id: string; name: string; confidential: boolean; redirect_uris: string[]; grants: string[];
+  scopes: string[]; domains: string[]; enabled: boolean; created_at: number; updated_at: number;
+}
 export interface StaticFile { path: string; body: string }
 
 export interface Upstream { host: string; port: number; weight: number; backup: boolean; max_fails: number | null; fail_timeout_s: number | null }

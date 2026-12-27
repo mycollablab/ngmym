@@ -35,7 +35,13 @@ func (s *server) registerAuth() {
 	s.mux.Handle("POST /api/v1/auth/login", s.guard(levelPublic, s.login))
 	s.mux.Handle("POST /api/v1/auth/logout", s.guard(levelAuth, s.logout))
 	s.mux.Handle("GET /api/v1/auth/me", s.guard(levelAuth, func(w http.ResponseWriter, r *http.Request, id *identity) {
-		writeJSON(w, http.StatusOK, id.User)
+		// The user, plus how they are signed in and what that allows.
+		writeJSON(w, http.StatusOK, struct {
+			store.User
+			HasPassword bool     `json:"has_password"`
+			Via         string   `json:"via"`
+			Scopes      []string `json:"scopes"`
+		}{id.User, id.User.PasswordHash != "", id.Kind, sortedScopes(id.scopes)})
 	}))
 	s.mux.Handle("POST /api/v1/auth/password", s.guard(levelAuth, s.changePassword))
 
@@ -289,10 +295,18 @@ func (s *server) login(w http.ResponseWriter, r *http.Request, _ *identity) {
 }
 
 func (s *server) startSession(w http.ResponseWriter, r *http.Request, u store.User) {
-	token, hash, err := auth.NewToken("")
-	if err != nil {
+	if err := s.createSession(w, r, u); err != nil {
 		s.fail(w, err)
 		return
+	}
+	writeJSON(w, http.StatusOK, u)
+}
+
+// createSession stores a new session for u and sets its cookie.
+func (s *server) createSession(w http.ResponseWriter, r *http.Request, u store.User) error {
+	token, hash, err := auth.NewToken("")
+	if err != nil {
+		return err
 	}
 	expires := s.Now().Add(auth.SessionTTL)
 	ua := r.UserAgent()
@@ -300,15 +314,14 @@ func (s *server) startSession(w http.ResponseWriter, r *http.Request, u store.Us
 		ua = ua[:512]
 	}
 	if err := s.Store.CreateSession(r.Context(), hash, u.ID, expires.Unix(), ua, clientIP(r)); err != nil {
-		s.fail(w, err)
-		return
+		return err
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name: auth.SessionCookie, Value: token, Path: "/", Expires: expires,
 		HttpOnly: true, SameSite: http.SameSiteStrictMode,
 		Secure: r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https",
 	})
-	writeJSON(w, http.StatusOK, u)
+	return nil
 }
 
 func (s *server) logout(w http.ResponseWriter, r *http.Request, id *identity) {
@@ -334,7 +347,9 @@ func (s *server) changePassword(w http.ResponseWriter, r *http.Request, id *iden
 		writeError(w, http.StatusForbidden, "passwords can only be changed from a signed-in session")
 		return
 	}
-	if !auth.VerifyPassword(id.User.PasswordHash, in.Current) {
+	// An account made by a first sign-in at an identity provider has no
+	// password yet: it may set one without a current one.
+	if id.User.PasswordHash != "" && !auth.VerifyPassword(id.User.PasswordHash, in.Current) {
 		writeError(w, http.StatusForbidden, "current password is wrong")
 		return
 	}
@@ -508,9 +523,10 @@ func (s *server) deleteUser(w http.ResponseWriter, r *http.Request, id *identity
 
 func (s *server) createToken(w http.ResponseWriter, r *http.Request, id *identity) {
 	var in struct {
-		Name          string `json:"name"`
-		Scopes        string `json:"scopes"`
-		ExpiresInDays int    `json:"expires_in_days"`
+		Name          string   `json:"name"`
+		Scopes        string   `json:"scopes"`  // space separated; "read" and "write" still work
+		Domains       []string `json:"domains"` // limit to these domains (inside the account's own)
+		ExpiresInDays int      `json:"expires_in_days"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -518,13 +534,49 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request, id *identit
 	if in.Scopes == "" {
 		in.Scopes = "read"
 	}
-	if in.Name == "" || len(in.Name) > 100 || in.Scopes != "read" && in.Scopes != "write" || in.ExpiresInDays < 0 || in.ExpiresInDays > 3650 {
-		writeError(w, http.StatusBadRequest, "name is required, scopes must be read or write, expires_in_days between 0 and 3650")
+	if in.Name == "" || len(in.Name) > 100 || in.ExpiresInDays < 0 || in.ExpiresInDays > 3650 {
+		writeError(w, http.StatusBadRequest, "name is required (up to 100 characters), expires_in_days between 0 and 3650")
 		return
 	}
 	if id.ViaToken {
 		writeError(w, http.StatusForbidden, "tokens can only be created from a signed-in session")
 		return
+	}
+	scopes := in.Scopes
+	if scopes != "read" && scopes != "write" {
+		list, err := parseScopes(scopes, false)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		mine := roleScopes(id.User)
+		for _, sc := range list {
+			if !isPermissionScope(sc) {
+				writeError(w, http.StatusBadRequest, sc+" is for OAuth applications, not for API tokens")
+				return
+			}
+			if !mine[sc] {
+				writeError(w, http.StatusForbidden, "your account cannot grant "+sc)
+				return
+			}
+		}
+		if len(list) == 0 {
+			writeError(w, http.StatusBadRequest, "choose at least one scope")
+			return
+		}
+		scopes = strings.Join(list, " ")
+	}
+	domains := []string{}
+	for _, d := range in.Domains {
+		if d = strings.TrimSpace(d); d == "" || d == "*" {
+			continue
+		}
+		name, err := validate.Domain(d)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "domains are such as app.example.com or *.example.com: "+err.Error())
+			return
+		}
+		domains = append(domains, name)
 	}
 	token, hash, err := auth.NewToken(auth.TokenPrefix)
 	if err != nil {
@@ -536,12 +588,12 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request, id *identit
 		e := s.Now().Add(time.Duration(in.ExpiresInDays) * 24 * time.Hour).Unix()
 		expires = &e
 	}
-	t, err := s.Store.CreateAPIToken(r.Context(), id.User.ID, in.Name, hash, in.Scopes, expires)
+	t, err := s.Store.CreateScopedAPIToken(r.Context(), id.User.ID, in.Name, hash, scopes, domains, expires)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	s.Store.Audit(r.Context(), id.User.ID, "create", "api_token", t.ID, map[string]string{"name": t.Name, "scopes": t.Scopes})
+	s.Store.Audit(r.Context(), id.User.ID, "create", "api_token", t.ID, map[string]any{"name": t.Name, "scopes": t.Scopes, "domains": t.Domains})
 	// The secret is shown once; only its hash is stored.
 	writeJSON(w, http.StatusCreated, map[string]any{"token": token, "info": t})
 }

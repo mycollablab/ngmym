@@ -25,6 +25,10 @@ var sharedTables = []struct {
 }{
 	{name: "users"},
 	{name: "api_tokens", skip: []string{"last_used_at"}},
+	{name: "user_identities"},
+	{name: "oauth_clients"},
+	{name: "oauth_consents"},
+	{name: "oauth_refresh_tokens"},
 	{name: "acme_cas"},
 	{name: "acme_accounts"},
 	{name: "dns_credentials"},

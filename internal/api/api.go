@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/mycollablab/ngmym/internal/enrich"
 	"github.com/mycollablab/ngmym/internal/ingest"
 	"github.com/mycollablab/ngmym/internal/nginx"
+	"github.com/mycollablab/ngmym/internal/oauth"
 	"github.com/mycollablab/ngmym/internal/store"
 )
 
@@ -46,10 +48,15 @@ type Deps struct {
 	AnalyticsOff string
 	Visitors     *enrich.Service // visitor analytics settings; nil when analytics are off
 	Bots         *bots.Manager   // bot protection lists and bans; nil when nginx management is disabled
-	WriterStats  func() analytics.WriterStats
-	IngestStats  func() ingest.Stats
-	Retention    func() time.Duration
-	Now          func() time.Time
+	// Box seals secrets the cluster shares (OAuth signing key, identity
+	// provider secrets, authorization codes). nil turns OAuth off.
+	Box oauth.Sealer
+	// OIDCClient talks to identity providers (tests); nil is the default.
+	OIDCClient  *http.Client
+	WriterStats func() analytics.WriterStats
+	IngestStats func() ingest.Stats
+	Retention   func() time.Duration
+	Now         func() time.Time
 }
 
 type server struct {
@@ -57,6 +64,9 @@ type server struct {
 	mux          *http.ServeMux
 	analyticsMux http.Handler // the analytics REST handlers, behind no login
 	gqlExec      handler      // the GraphQL executor, behind no login
+	keys         *oauth.Keys  // OAuth signing key; nil without a Box
+	idp          *oauth.IdP   // external identity providers; nil without a Box
+	spent        oauth.Spent  // authorization codes already exchanged
 	ipLimit      *auth.Limiter
 	accLimit     *auth.Limiter
 }
@@ -69,6 +79,10 @@ func New(d Deps) http.Handler {
 	s := &server{Deps: d, mux: http.NewServeMux(),
 		ipLimit:  auth.NewLimiter(20, 15*time.Minute),
 		accLimit: auth.NewLimiter(5, 15*time.Minute)}
+	if d.Box != nil {
+		s.keys, s.idp = oauth.NewKeys(d.Store, d.Box), oauth.NewIdP(d.Store, d.Box)
+		s.idp.Client = d.OIDCClient
+	}
 
 	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "version": d.Version, "rows_appended": d.WriterStats().RowsAppended})
@@ -82,6 +96,8 @@ func New(d Deps) http.Handler {
 	})))
 
 	s.registerAuth()
+	s.registerOAuth()
+	s.registerIdP()
 	s.registerHosts()
 	s.registerBots()
 	s.registerNginx()
@@ -116,11 +132,22 @@ const (
 )
 
 type identity struct {
-	User      store.User
-	ViaToken  bool
-	CanWrite  bool
+	// User is who acts. For a token, IsAdmin is only set when the token
+	// also carries the admin scope, so every administrator check respects
+	// it. An OAuth client acting for itself has a stand-in user (ID 0).
+	User     store.User
+	ViaToken bool   // a bearer credential (no cookie, so no CSRF check)
+	Kind     string // session, token, oauth or client
+	ClientID string // the OAuth client, for oauth and client
+	// scopes is what this credential may do (see effectiveScopes); limit
+	// is the token's own domain limit on top of the user's (nil: none).
+	scopes    map[string]bool
+	limit     []string
 	SessionID []byte // hash of the session cookie, nil for tokens
 }
+
+// has reports whether the identity holds a scope.
+func (id *identity) has(scope string) bool { return id != nil && id.scopes[scope] }
 
 type handler func(w http.ResponseWriter, r *http.Request, id *identity)
 
@@ -142,25 +169,29 @@ func (s *server) guard(lv level, h handler) http.Handler {
 			writeError(w, http.StatusForbidden, "missing "+csrfHeader+" header")
 			return
 		}
+		need := requiredScope(lv, r)
 		switch {
 		case lv == levelPublic:
 		case id == nil:
+			w.Header().Set("WWW-Authenticate", `Bearer realm="ngmym"`)
 			writeError(w, http.StatusUnauthorized, "authentication required")
 			return
-		case (lv >= levelWrite || mutating) && !id.CanWrite:
-			writeError(w, http.StatusForbidden, "this token is read-only")
+		case need != "" && !id.has(need) && id.Kind != "session":
+			w.Header().Set("WWW-Authenticate", `Bearer realm="ngmym", error="insufficient_scope", scope="`+need+`"`)
+			writeError(w, http.StatusForbidden, "this credential does not have the "+need+" scope (or its user lacks the role for it)")
 			return
 		case lv == levelAdmin && !id.User.IsAdmin:
 			writeError(w, http.StatusForbidden, "administrator access required")
 			return
-		case lv == levelRead && !id.can(RoleConfigRead):
-			writeError(w, http.StatusForbidden, "your account cannot view the configuration")
-			return
-		case lv == levelWrite && !id.can(RoleConfigWrite):
-			writeError(w, http.StatusForbidden, "your account cannot change the configuration")
-			return
-		case lv == levelAnalytics && !id.can(RoleAnalytics):
-			writeError(w, http.StatusForbidden, "your account cannot view analytics")
+		case need != "" && !id.has(need):
+			msg := "your account cannot change the configuration"
+			switch {
+			case need == ScopeAnalyticsRead:
+				msg = "your account cannot view analytics"
+			case strings.HasSuffix(need, ":read"):
+				msg = "your account cannot view the configuration"
+			}
+			writeError(w, http.StatusForbidden, msg)
 			return
 		}
 		h(w, r, id)
@@ -173,17 +204,25 @@ func (s *server) identify(r *http.Request) (*identity, error) {
 	ctx := r.Context()
 	if h := r.Header.Get("Authorization"); h != "" {
 		tok, ok := strings.CutPrefix(h, "Bearer ")
-		if !ok || !strings.HasPrefix(tok, auth.TokenPrefix) {
+		if !ok {
 			return nil, nil
 		}
-		u, scopes, err := s.Store.TokenUser(ctx, auth.HashToken(tok))
+		if !strings.HasPrefix(tok, auth.TokenPrefix) {
+			// An OAuth access token (a signed JWT).
+			return s.identifyAccessToken(ctx, tok)
+		}
+		u, scopes, domains, err := s.Store.TokenAccess(ctx, auth.HashToken(tok))
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, nil
 		}
 		if err != nil {
 			return nil, err
 		}
-		return &identity{User: u, ViaToken: true, CanWrite: scopes == "write"}, nil
+		granted, err := parseScopes(scopes, true)
+		if err != nil {
+			return nil, nil // a scope this version does not know: refuse rather than guess
+		}
+		return newIdentity(u, "token", "", granted, domains), nil
 	}
 	c, err := r.Cookie(auth.SessionCookie)
 	if err != nil || c.Value == "" {
@@ -197,7 +236,19 @@ func (s *server) identify(r *http.Request) (*identity, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &identity{User: u, CanWrite: true, SessionID: hash}, nil
+	return &identity{User: u, Kind: "session", scopes: roleScopes(u), SessionID: hash}, nil
+}
+
+// newIdentity builds the identity of a bearer credential: its scopes cut
+// down to what the user may do, administrator rights only with the admin
+// scope, and its domain limit.
+func newIdentity(u store.User, kind, clientID string, granted, domains []string) *identity {
+	id := &identity{User: u, ViaToken: true, Kind: kind, ClientID: clientID, scopes: effectiveScopes(u, granted)}
+	id.User.IsAdmin = u.IsAdmin && id.scopes[ScopeAdmin]
+	if len(domains) > 0 && !slices.Contains(domains, "*") {
+		id.limit = domains
+	}
+	return id
 }
 
 type throughNginxKey struct{}

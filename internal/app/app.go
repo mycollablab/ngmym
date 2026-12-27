@@ -274,6 +274,7 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 			AnalyticsOff:   off,
 			Visitors:       visitors,
 			Bots:           botMgr,
+			Box:            box,
 			WriterStats:    writerStats,
 			IngestStats:    ingestStats,
 			Retention:      retention,

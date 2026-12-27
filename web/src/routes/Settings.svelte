@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { get, post, put, del, errorText, type User, type AccessList, type VisitorSettings, type GeoStatus } from '../lib/api';
-  import { auth, toast, features, cluster } from '../lib/state.svelte';
+  import { get, post, put, del, errorText, type User, type UserIdentity, type UserConsent, type ScopeCatalog, type AccessList, type VisitorSettings, type GeoStatus } from '../lib/api';
+  import { auth, toast, features, cluster, route } from '../lib/state.svelte';
   import { dateTime, date } from '../lib/format';
   import Modal from '../components/Modal.svelte';
 
-  interface Token { id: number; name: string; scopes: string; last_used_at: number | null; expires_at: number | null; created_at: number }
+  interface Token { id: number; name: string; scopes: string; domains: string[]; last_used_at: number | null; expires_at: number | null; created_at: number }
 
   const admin = $derived(!!auth.user?.is_admin);
   let error = $state('');
@@ -79,12 +79,51 @@
 
   // ---- password ----
   let pw = $state({ current_password: '', new_password: '' });
+  const hasPassword = $derived(auth.user?.has_password !== false);
   async function changePassword(e: SubmitEvent) {
     e.preventDefault();
     try {
       await post('/api/v1/auth/password', pw);
       pw = { current_password: '', new_password: '' };
-      toast('Password changed. Other sessions were signed out.');
+      toast(hasPassword ? 'Password changed. Other sessions were signed out.' : 'Password set. You can now also sign in with it.');
+      if (auth.user) auth.user.has_password = true;
+    } catch (err) {
+      toast(errorText(err), 'error');
+    }
+  }
+
+  // ---- sign-in methods (identity providers) ----
+  let identities = $state<UserIdentity[]>([]);
+  let idProviders = $state<{ id: string; label: string }[]>([]);
+  const loadIdentities = () =>
+    Promise.all([get<{ identities: UserIdentity[] }>('/api/v1/auth/identities'), get<{ id: string; label: string }[]>('/api/v1/auth/providers/public')])
+      .then(([i, p]) => { identities = i.identities; idProviders = p; })
+      .catch(() => {});
+  loadIdentities();
+  const providerLabel = (id: string) => idProviders.find((p) => p.id === id)?.label ?? id;
+  const linkedNote = route.query.get('linked') ? `Linked ${route.query.get('linked')}.` : '';
+  const linkError = route.query.get('link_error') ?? '';
+  async function unlink(i: UserIdentity) {
+    if (!confirm(`Stop signing in with ${providerLabel(i.provider)} (${i.email || i.subject})?`)) return;
+    try {
+      await del(`/api/v1/auth/identities/${i.id}`);
+      toast('Unlinked.');
+      loadIdentities();
+    } catch (err) {
+      toast(errorText(err), 'error');
+    }
+  }
+
+  // ---- authorized applications ----
+  let consents = $state<UserConsent[]>([]);
+  const loadConsents = () => get<UserConsent[]>('/api/v1/oauth/consents').then((c) => (consents = c)).catch(() => {});
+  loadConsents();
+  async function revokeConsent(c: UserConsent) {
+    if (!confirm(`Withdraw ${c.client_name}'s access? It has to ask again.`)) return;
+    try {
+      await del(`/api/v1/oauth/consents/${encodeURIComponent(c.client_id)}`);
+      toast('Access withdrawn.');
+      loadConsents();
     } catch (err) {
       toast(errorText(err), 'error');
     }
@@ -92,17 +131,30 @@
 
   // ---- API tokens ----
   let tokens = $state<Token[]>([]);
-  let tokenForm = $state({ name: '', scopes: 'read', expires_in_days: 0 });
+  // A token gets presets (everything the account can see / do) or chosen scopes.
+  const blankToken = () => ({ name: '', mode: 'read', chosen: [] as string[], domains: '', expires_in_days: 0 });
+  let tokenForm = $state(blankToken());
   let newToken = $state('');
+  let catalog = $state<ScopeCatalog | null>(null);
+  get<ScopeCatalog>('/api/v1/oauth/scopes').then((c) => (catalog = c)).catch(() => {});
   const loadTokens = () => get<Token[]>('/api/v1/tokens').then((t) => (tokens = t)).catch(() => {});
   loadTokens();
+  const tokenAccess = (t: Token) => (t.scopes === 'write' ? 'Everything the account can do' : t.scopes === 'read' ? 'Everything the account can see' : t.scopes);
 
   async function createToken(e: SubmitEvent) {
     e.preventDefault();
+    const f = tokenForm;
+    if (f.mode === 'custom' && !f.chosen.length) {
+      toast('Choose at least one scope.', 'error');
+      return;
+    }
     try {
-      const res = await post<{ token: string }>('/api/v1/tokens', tokenForm);
+      const res = await post<{ token: string }>('/api/v1/tokens', {
+        name: f.name, scopes: f.mode === 'custom' ? f.chosen.join(' ') : f.mode,
+        domains: f.domains.split(/[\s,]+/).filter(Boolean), expires_in_days: f.expires_in_days,
+      });
       newToken = res.token;
-      tokenForm = { name: '', scopes: 'read', expires_in_days: 0 };
+      tokenForm = blankToken();
       loadTokens();
     } catch (err) {
       toast(errorText(err), 'error');
@@ -145,9 +197,15 @@
   }
   const roleText = (u: User) => u.is_admin ? 'Administrator'
     : [u.roles.includes('config_write') ? 'Change configuration' : u.roles.includes('config_read') ? 'View configuration' : '', u.roles.includes('analytics') ? 'Analytics' : ''].filter(Boolean).join(', ') || 'No access';
+  // Which identity providers each user signs in with.
+  let allIdentities = $state<UserIdentity[]>([]);
+  const viaOf = (u: User) => [...new Set(allIdentities.filter((i) => i.user_id === u.id).map((i) => providerLabel(i.provider)))];
   const scopeText = (u: User) => (u.is_admin || u.scope.includes('*') ? 'Everything' : u.scope.join(', '));
   let userError = $state('');
-  const loadUsers = () => get<User[]>('/api/v1/users').then((u) => (users = u)).catch(() => {});
+  const loadUsers = () => {
+    get<UserIdentity[]>('/api/v1/identities').then((i) => (allIdentities = i)).catch(() => {});
+    return get<User[]>('/api/v1/users').then((u) => (users = u)).catch(() => {});
+  };
   $effect(() => {
     if (admin) loadUsers();
   });
@@ -458,19 +516,59 @@
     </section>
   {/if}
 
+  {#if !auth.user?.is_admin && !(auth.user?.roles ?? []).length}
+    <div class="notice warn" role="status">Your account has no access yet. An administrator grants it under Settings, Users.</div>
+  {/if}
+
   <section class="card">
-    <header><h2>Your password</h2></header>
+    <header><h2>{hasPassword ? 'Your password' : 'Set a password'}</h2>
+      {#if !hasPassword}<p class="muted">You sign in through an identity provider. A password lets you sign in without it too.</p>{/if}</header>
     <form class="stack" onsubmit={changePassword}>
+      {#if hasPassword}
       <label class="field">Current password
         <input type="password" bind:value={pw.current_password} required autocomplete="current-password" />
       </label>
+      {/if}
       <label class="field">New password
         <input type="password" bind:value={pw.new_password} required minlength="10" autocomplete="new-password" />
         <small>At least 10 characters.</small>
       </label>
-      <div><button>Change password</button></div>
+      <div><button>{hasPassword ? 'Change password' : 'Set password'}</button></div>
     </form>
   </section>
+
+  {#if idProviders.length || identities.length}
+  <section class="card">
+    <header><h2>Sign-in methods</h2><p class="muted">Accounts at identity providers you can sign in with, besides your password.</p></header>
+    {#if linkedNote}<div class="notice" role="status">{linkedNote}</div>{/if}
+    {#if linkError}<div class="notice error" role="alert">{linkError}</div>{/if}
+    <div class="stack">
+      {#each identities as i (i.id)}
+        <div class="row spread">
+          <span><span style="font-weight:600">{providerLabel(i.provider)}</span> <span class="muted">{i.email || i.subject}</span></span>
+          <button class="small" onclick={() => unlink(i)}>Unlink</button>
+        </div>
+      {/each}
+      {#each idProviders.filter((p) => !identities.some((i) => i.provider === p.id)) as p}
+        <div><a class="button-link" href={`/auth/oidc/${encodeURIComponent(p.id)}/start?link=1`}>Link {p.label}</a></div>
+      {/each}
+    </div>
+  </section>
+  {/if}
+
+  {#if consents.length}
+  <section class="card">
+    <header><h2>Authorized applications</h2><p class="muted">Applications you allowed to use your ngmym account.</p></header>
+    <div class="stack">
+      {#each consents as c (c.client_id)}
+        <div class="row spread">
+          <span><span style="font-weight:600">{c.client_name}</span> <span class="muted small">{c.scopes.join(' ')}</span></span>
+          <button class="small danger" onclick={() => revokeConsent(c)}>Withdraw</button>
+        </div>
+      {/each}
+    </div>
+  </section>
+  {/if}
   </div>
   <div class="col">
 {#if site?.published}
@@ -530,12 +628,13 @@
   {#if tokens.length}
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Name</th><th>Access</th><th>Last used</th><th>Expires</th><th></th></tr></thead>
+        <thead><tr><th>Name</th><th>Access</th><th>Domains</th><th>Last used</th><th>Expires</th><th></th></tr></thead>
         <tbody>
           {#each tokens as t (t.id)}
             <tr>
               <td style="font-weight:600">{t.name}</td>
-              <td>{t.scopes === 'write' ? 'Read and write' : 'Read only'}</td>
+              <td class="small">{tokenAccess(t)}</td>
+              <td class="mono small">{t.domains?.filter((d) => d !== '*').join(', ') || 'all'}</td>
               <td class="muted">{t.last_used_at ? dateTime(t.last_used_at) : 'never'}</td>
               <td class="muted">{t.expires_at ? date(t.expires_at) : 'never'}</td>
               <td class="actions"><button class="small danger" onclick={() => removeToken(t)}>Revoke</button></td>
@@ -545,15 +644,29 @@
       </table>
     </div>
   {/if}
-  <form class="row wrap newtoken" onsubmit={createToken}>
-    <input type="text" bind:value={tokenForm.name} placeholder="Token name" required maxlength="100" style="width:220px" aria-label="Token name" />
-    <select bind:value={tokenForm.scopes} style="width:auto" aria-label="Access">
-      <option value="read">Read only</option><option value="write">Read and write</option>
-    </select>
-    <select bind:value={tokenForm.expires_in_days} style="width:auto" aria-label="Expiry">
-      <option value={0}>Never expires</option><option value={30}>30 days</option><option value={90}>90 days</option><option value={365}>1 year</option>
-    </select>
-    <button>Create token</button>
+  <form class="stack newtoken" onsubmit={createToken}>
+    <div class="row wrap">
+      <input type="text" bind:value={tokenForm.name} placeholder="Token name" required maxlength="100" style="width:220px" aria-label="Token name" />
+      <select bind:value={tokenForm.mode} style="width:auto" aria-label="Access">
+        <option value="read">Everything my account can see</option>
+        <option value="write">Everything my account can do</option>
+        <option value="custom">Chosen scopes</option>
+      </select>
+      <select bind:value={tokenForm.expires_in_days} style="width:auto" aria-label="Expiry">
+        <option value={0}>Never expires</option><option value={30}>30 days</option><option value={90}>90 days</option><option value={365}>1 year</option>
+      </select>
+      <button>Create token</button>
+    </div>
+    {#if tokenForm.mode === 'custom'}
+      <div class="scopes">
+        {#each (catalog?.permission ?? []).filter((x) => catalog?.mine.includes(x.name)) as sc}
+          <label class="check"><input type="checkbox" checked={tokenForm.chosen.includes(sc.name)}
+            onchange={(e) => (tokenForm.chosen = e.currentTarget.checked ? [...tokenForm.chosen, sc.name] : tokenForm.chosen.filter((x) => x !== sc.name))} />
+            <span><span class="mono">{sc.name}</span> <small class="muted">{sc.label}</small></span></label>
+        {/each}
+      </div>
+    {/if}
+    <input type="text" bind:value={tokenForm.domains} placeholder="Limit to domains (optional): app.example.com, *.team.example.com" aria-label="Limit to domains" spellcheck="false" />
   </form>
 </section>
   </div>
@@ -569,7 +682,7 @@
             <tr>
               <td style="font-weight:600">{u.name}{#if u.disabled} <span class="badge">Disabled</span>{/if}</td>
               <td>{u.email}</td>
-              <td>{roleText(u)}</td>
+              <td>{roleText(u)}{#each viaOf(u) as v} <span class="badge">{v}</span>{/each}</td>
               <td class="mono">{scopeText(u)}</td>
               <td class="actions"><button class="small" onclick={() => editUser(u)}>Access</button>
                 {#if u.id !== auth.user?.id}<button class="small danger" onclick={() => removeUser(u)}>Delete</button>{/if}</td>
@@ -664,6 +777,9 @@
 {/if}
 
 <style>
+  .scopes { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 6px 14px; }
+  .small { font-size: 12px; }
+  a.button-link { display: inline-block; padding: 6px 12px; border: 1px solid var(--border); border-radius: 7px; text-decoration: none; font-weight: 550; }
   .panes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
   .panes > :global(.wide) { grid-column: 1 / -1; }
   .col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
