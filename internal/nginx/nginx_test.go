@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -38,19 +39,29 @@ import (
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 
 // freePort returns a port nobody listens on, for nginx to bind later. It is
-// taken below the kernel's ephemeral range (32768 and up on Linux): a port
-// the kernel handed out and took back could go to another test's outgoing
-// connection before nginx binds it, and nginx would then fail to start or
-// reload.
+// taken below the kernel's ephemeral range (32768 and up on Linux), so no
+// outgoing connection gets it in between, and never handed out twice in one
+// test run, so two tests (or two ports of one test) never get the same.
+var handedOut = struct {
+	sync.Mutex
+	ports map[int]bool
+}{ports: map[int]bool{}}
+
 func freePort(t *testing.T) int {
 	t.Helper()
-	for range 200 {
+	handedOut.Lock()
+	defer handedOut.Unlock()
+	for range 500 {
 		port := 20000 + mrand.IntN(12000)
+		if handedOut.ports[port] {
+			continue
+		}
 		l, err := net.Listen("tcp", ":"+strconv.Itoa(port)) // nginx listens on all addresses
 		if err != nil {
 			continue
 		}
 		l.Close()
+		handedOut.ports[port] = true
 		return port
 	}
 	t.Fatal("no free port below the ephemeral range")
@@ -1214,4 +1225,72 @@ func TestAdminSiteAccess(t *testing.T) {
 		t.Fatalf("apply open: %+v", res)
 	}
 	want("open, from the network", lan, "/hosts", 200)
+}
+
+// TestAdminSiteProtection checks the fixed protection of the admin interface.
+func TestAdminSiteProtection(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	adminPort := freePort(t)
+	if _, err := selfsigned.Ensure(e.p.AdminCertDir(), "ngmym.example.com", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.SetAdminSite(ctx, store.AdminSite{FQDN: "ngmym.example.com", Port: adminPort, Open: true}); err != nil {
+		t.Fatal(err)
+	}
+	if res := e.apply(); !res.OK() {
+		t.Fatalf("apply: %+v", res)
+	}
+	do := func(method, path, ua string) (int, http.Header, string, error) {
+		client := &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DisableKeepAlives: true,
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true, ServerName: "ngmym.example.com"}}}
+		req, _ := http.NewRequest(method, fmt.Sprintf("https://127.0.0.1:%d%s", adminPort, path), nil)
+		req.Host = "ngmym.example.com"
+		req.Header.Set("User-Agent", ua)
+		resp, err := client.Do(req)
+		if err != nil {
+			return 0, nil, "", err
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, resp.Header, string(b), nil
+	}
+	browser := "Mozilla/5.0 (X11; Linux x86_64) Firefox/140.0"
+	if code, hdr, body, _ := do("GET", "/hosts", browser); code != 200 || !strings.HasPrefix(body, "ngmym-ui") ||
+		hdr.Get("X-Robots-Tag") != "noindex, nofollow" || hdr.Get("Server") != "nginx" {
+		t.Errorf("browser: %d %q, X-Robots-Tag %q, Server %q", code, body, hdr.Get("X-Robots-Tag"), hdr.Get("Server"))
+	}
+	for name, ua := range map[string]string{"API client": "curl/8.5.0", "Go (cluster nodes)": "Go-http-client/1.1", "Prometheus": "Prometheus/2.53.0"} {
+		if code, _, _, _ := do("GET", "/api/v1/auth/me", ua); code != 200 {
+			t.Errorf("%s refused: %d", name, code)
+		}
+	}
+	for name, ua := range map[string]string{"AI crawler": "GPTBot/1.2", "search engine": "Googlebot/2.1", "no User-Agent": "", "scanner": "sqlmap/1.8"} {
+		if code, _, _, _ := do("GET", "/", ua); code != 403 {
+			t.Errorf("%s: %d, want 403", name, code)
+		}
+	}
+	if _, _, _, err := do("GET", "/.env", browser); err == nil {
+		t.Error("probe path answered")
+	}
+	if code, _, _, _ := do("TRACE", "/", browser); code != 405 {
+		t.Errorf("TRACE: %d, want 405", code)
+	}
+	if code, _, body, _ := do("GET", "/robots.txt", browser); code != 200 || body != "User-agent: *\nDisallow: /\n" {
+		t.Errorf("robots.txt: %d %q", code, body)
+	}
+	// Sign-in attempts: the burst passes, then 429.
+	limited := 0
+	for range 25 {
+		if code, _, _, _ := do("POST", "/api/v1/auth/login", browser); code == 429 {
+			limited++
+		}
+	}
+	if limited == 0 {
+		t.Error("sign-in attempts were not rate limited")
+	}
+	// Other pages still answer for the same address.
+	if code, _, _, _ := do("GET", "/hosts", browser); code != 200 {
+		t.Errorf("after the sign-in limit, pages: %d", code)
+	}
 }

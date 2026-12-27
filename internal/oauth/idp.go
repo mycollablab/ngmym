@@ -63,8 +63,11 @@ func NewIdP(st *store.Store, box Sealer) *IdP {
 
 // Providers returns the configured providers, secrets sealed.
 func (i *IdP) Providers(ctx context.Context) []Provider {
-	var ps []Provider
+	ps := []Provider{} // never null in JSON: the interface maps over it
 	i.st.Setting(ctx, providersSetting, &ps)
+	if ps == nil {
+		ps = []Provider{}
+	}
 	for k := range ps {
 		ps[k].HasSecret = len(ps[k].SealedSecret) > 0
 		ps[k].ClientSecret = ""

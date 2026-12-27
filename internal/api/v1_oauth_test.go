@@ -364,6 +364,22 @@ func TestOAuthAuthorizationCode(t *testing.T) {
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
 
+// On a fresh server every list the Sign-in and OAuth page reads is an empty
+// list, never null (the page maps over them).
+func TestOAuthPageListsOnFreshServer(t *testing.T) {
+	srv, _, setup := newOAuthServer(t, false, nil)
+	admin := adminOf(t, srv, setup)
+	for _, path := range []string{"/api/v1/auth/providers", "/api/v1/oauth/clients", "/api/v1/oauth/consents", "/api/v1/identities", "/api/v1/auth/identities", "/api/v1/auth/providers/public"} {
+		var raw json.RawMessage
+		if code := admin.do("GET", path, nil, &raw); code != 200 {
+			t.Errorf("%s: %d", path, code)
+		}
+		if strings.Contains(string(raw), "null") {
+			t.Errorf("%s has a null list: %s", path, raw)
+		}
+	}
+}
+
 func TestOAuthClientCredentials(t *testing.T) {
 	srv, _, setup := newOAuthServer(t, false, nil)
 	admin := adminOf(t, srv, setup)

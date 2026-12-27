@@ -27,7 +27,25 @@
   let refused = $state<Record<number, string>>({});
   let purging = $state(false);
 
+  // The admin interface goes through the same nginx: shown first, read-only.
+  interface AdminSiteView {
+    published: boolean; fqdn: string; port: number; certificate_id: number | null; open: boolean; allowed: string[]; url?: string;
+    protection: { group: string; name: string; detail: string }[];
+  }
+  let adminSite = $state<AdminSiteView | null>(null);
+  let showAdmin = $state(false);
+  const adminGroups = $derived.by(() => {
+    const out: [string, { name: string; detail: string }[]][] = [];
+    for (const p of adminSite?.protection ?? []) {
+      let g = out.find(([name]) => name === p.group);
+      if (!g) out.push((g = [p.group, []]));
+      g[1].push(p);
+    }
+    return out;
+  });
+
   async function load() {
+    get<AdminSiteView>('/api/v1/admin-site').then((a) => (adminSite = a)).catch(() => (adminSite = null));
     try {
       [hosts, certs, accessLists] = await Promise.all([get<ProxyHost[]>('/api/v1/proxy-hosts'), get<Certificate[]>('/api/v1/certificates'), get<AccessList[]>('/api/v1/access-lists')]);
       defaults = await get<NginxOptions>('/api/v1/nginx/options');
@@ -167,6 +185,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${domain}</title>
 <style>
+  tr.admin-row td { background: var(--surface-2, transparent); }
+  .small { font-size: 12px; }
+  h3 { margin: 0 0 6px; font-size: 13px; font-weight: 650; }
+  dl { display: grid; grid-template-columns: minmax(140px, max-content) 1fr; gap: 4px 14px; margin: 0; }
+  dt { font-weight: 550; }
+  dd { margin: 0; color: var(--text-2); }
+  @media (max-width: 600px) { dl { grid-template-columns: 1fr; } dd { margin-bottom: 6px; } }
   body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 16px/1.5 system-ui, sans-serif; background: #f6f6f3; color: #1c1c1a; }
   main { text-align: center; padding: 2rem; }
   h1 { font-size: 2rem; margin: 0 0 0.5rem; }
@@ -280,11 +305,25 @@
 <SearchBox {view} shown={shown.length} total={hosts.length} placeholder="Search proxy hosts" />
 
 <div class="card flush">
-  {#if shown.length}
+  {#if shown.length || (adminSite?.published && !view.query.trim())}
     <div class="table-wrap">
       <table>
         <TableHead {view} columns={columns} />
         <tbody>
+          {#if adminSite?.published && (!view.query.trim() || `admin interface ngmym ${adminSite.fqdn}`.includes(view.query.trim().toLowerCase()))}
+            <tr class="admin-row">
+              {#if can.analytics}<td class="live"><span class="dot good" role="img" aria-label="Admin interface" title="The admin interface: not recorded in analytics."></span></td>{/if}
+              <td>
+                <div class="mono">{adminSite.fqdn}{adminSite.port !== 443 ? `:${adminSite.port}` : ''}</div>
+                <div class="muted small">Admin interface</div>
+              </td>
+              <td class="mono">ngmym (built in)</td>
+              <td>{adminSite.certificate_id ? (certs.find((c) => c.id === adminSite?.certificate_id)?.name ?? 'Certificate') : 'Self-signed'}</td>
+              <td>{adminSite.open ? 'Open' : 'Private networks'}</td>
+              <td><span class="badge good" title="Fixed, strictest protection">Protected</span> <span class="badge">Read-only</span></td>
+              <td class="actions"><button class="small" onclick={() => (showAdmin = true)}>View</button></td>
+            </tr>
+          {/if}
           {#each shown as h (h.id)}
             <tr>
               {#if can.analytics}
@@ -500,6 +539,25 @@
       <button onclick={() => (editing = null)}>Cancel</button>
       <button class="primary" form="host-form" disabled={saving || !can.configWrite} title={can.configWrite ? undefined : 'Your account can view the configuration but not change it'}>{saving ? 'Applying...' : 'Save and apply'}</button>
     {/snippet}
+  </Modal>
+{/if}
+
+{#if showAdmin && adminSite}
+  <Modal title="Admin interface" wide onclose={() => (showAdmin = false)}>
+    <div class="stack">
+      <p>ngmym's own interface at <a href={adminSite.url} class="mono">{adminSite.url}</a> goes through the same nginx as your sites, with the
+        strictest protection ngmym has. It is fixed, so this entry is read-only. Its name, port, certificate and who can reach it are set under
+        <a href="#/settings" onclick={() => (showAdmin = false)}>Settings, Admin interface</a>.</p>
+      {#each adminGroups as [group, items]}
+        <section>
+          <h3>{group}</h3>
+          <dl>
+            {#each items as it}<dt>{it.name}</dt><dd>{it.detail}</dd>{/each}
+          </dl>
+        </section>
+      {/each}
+    </div>
+    {#snippet footer()}<button class="primary" onclick={() => (showAdmin = false)}>Close</button>{/snippet}
   </Modal>
 {/if}
 

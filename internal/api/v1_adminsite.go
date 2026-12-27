@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/mycollablab/ngmym/internal/nginx"
@@ -32,6 +33,9 @@ type adminSiteView struct {
 	SelfSignedFingerprint string        `json:"self_signed_fingerprint,omitempty"`
 	SelfSignedExpires     int64         `json:"self_signed_expires,omitempty"`
 	Apply                 *nginx.Result `json:"apply,omitempty"`
+	// Protection is everything that guards the interface in nginx and in
+	// ngmym, for the read-only entry on the Proxy hosts page.
+	Protection []nginx.ProtectionItem `json:"protection"`
 }
 
 func adminURL(a store.AdminSite) string {
@@ -58,6 +62,29 @@ func (s *server) adminSiteView(a store.AdminSite, ok bool) adminSiteView {
 	}
 	if info, err := selfsigned.Read(s.AdminCertDir); err == nil {
 		v.SelfSignedFingerprint, v.SelfSignedExpires = info.Fingerprint, info.NotAfter.Unix()
+	}
+	if ok {
+		ctx := context.Background()
+		reach := "Any address. Consider limiting it under Settings, Admin interface."
+		if !a.Open && len(v.Allowed) > 0 {
+			reach = "This server and " + strings.Join(v.Allowed, ", ") + "; everyone else gets 403. Change it under Settings, Admin interface."
+		}
+		tlsVersions := "TLS 1.2 and 1.3"
+		if d := s.Store.NginxDefaults(ctx); d.TLSProfile != nil && *d.TLSProfile == "modern" {
+			tlsVersions = "TLS 1.3 only"
+		}
+		cert := "Self-signed (renews itself). Request a trusted one on the Certificates page and choose it under Settings, Admin interface."
+		if a.CertificateID != nil {
+			if c, err := s.Store.Certificate(ctx, *a.CertificateID); err == nil {
+				cert = c.Name + " (" + strings.Join(c.Domains, ", ") + ")"
+			}
+		}
+		v.Protection = append([]nginx.ProtectionItem{
+			{Group: "Access", Name: "Who can reach it", Detail: reach},
+			{Group: "Access", Name: "Sign-in", Detail: "Password (wrong passwords lock the account or address out for a while), identity providers if set up, API tokens and OAuth tokens with scopes."},
+			{Group: "Connection", Name: "Certificate", Detail: cert},
+			{Group: "Connection", Name: "TLS versions", Detail: tlsVersions + " (the server-wide nginx option)."},
+		}, nginx.AdminProtection()...)
 	}
 	return v
 }
