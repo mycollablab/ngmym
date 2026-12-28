@@ -333,3 +333,90 @@ func TestServiceLogAPI(t *testing.T) {
 		t.Errorf("non-admin read the service log: %d", code)
 	}
 }
+
+// TestMCPPermission: using the MCP service needs the mcp role (and so the
+// mcp scope), granted per user.
+func TestMCPPermission(t *testing.T) {
+	srv, st, setup := newOAuthServer(t, false, nil)
+	admin := adminOf(t, srv, setup)
+	addHost(t, admin, "app.example.com")
+	cert := int64(1)
+	st.SetMCPSite(context.Background(), store.MCPSite{Enabled: true, FQDN: mcpHost, Port: 443, CertificateID: &cert})
+	viaMCP := &http.Client{Transport: hostAs{mcpHost, nil}}
+	resp, _ := viaMCP.Post(srv.URL+"/oauth/register", "application/json", strings.NewReader(`{"redirect_uris":["https://claude.ai/api/mcp/auth_callback"],"token_endpoint_auth_method":"none"}`))
+	var reg map[string]any
+	json.NewDecoder(resp.Body).Decode(&reg)
+	resp.Body.Close()
+	cid := reg["client_id"].(string)
+	if !strings.Contains(reg["scope"].(string), "mcp") {
+		t.Fatalf("registered clients may not ask for mcp: %v", reg["scope"])
+	}
+
+	// A user without the mcp role cannot allow an assistant.
+	dana := userOf(t, admin, srv, "dana@example.com", []string{"config_read", "analytics"}, nil)
+	_, challenge := pkce()
+	params := url.Values{"response_type": {"code"}, "client_id": {cid}, "redirect_uri": {"https://claude.ai/api/mcp/auth_callback"},
+		"code_challenge": {challenge}, "code_challenge_method": {"S256"}, "resource": {"https://" + mcpHost + "/mcp"}}
+	noFollow := &http.Client{Jar: dana.http.Jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, _ = noFollow.Get(srv.URL + "/oauth/authorize?" + params.Encode())
+	resp.Body.Close()
+	req, _ := url.QueryUnescape(strings.TrimPrefix(resp.Header.Get("Location"), "/#/authorize?req="))
+	var info struct {
+		MCPDenied bool `json:"mcp_denied"`
+	}
+	dana.do("GET", "/api/v1/oauth/authorize?req="+url.QueryEscape(req), nil, &info)
+	if !info.MCPDenied {
+		t.Error("consent screen does not say the user may not use MCP")
+	}
+	if code := dana.do("POST", "/api/v1/oauth/authorize", map[string]any{"req": req, "approve": true}, nil); code != 403 {
+		t.Errorf("user without the mcp role approved an assistant: %d", code)
+	}
+
+	// With the role it works (mcpToken signs in as the given user).
+	var users []store.User
+	admin.do("GET", "/api/v1/users", nil, &users)
+	var danaID int64
+	for _, u := range users {
+		if u.Email == "dana@example.com" {
+			danaID = u.ID
+		}
+	}
+	if code := admin.do("PUT", "/api/v1/users/"+itoa(danaID), map[string]any{"roles": []string{"config_read", "analytics", "mcp"}, "scope": []string{"*"}}, nil); code != 200 {
+		t.Fatalf("grant mcp: %d", code)
+	}
+	tok := mcpToken(t, srv, st, dana)
+	c := bearer(t, srv.URL, tok, nil)
+	if code := c.do("GET", "/api/v1/proxy-hosts", nil, nil); code != 200 {
+		t.Fatalf("MCP token of a user with the role: %d", code)
+	}
+	svc := mcpsvc.New(mcpsvc.Options{API: srv.URL, PublicURL: "https://" + mcpHost + "/mcp", Version: "test"})
+	mcpSrv := httptest.NewServer(svc.Handler())
+	defer mcpSrv.Close()
+	initReq := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`
+	post := func() *http.Response {
+		r, _ := http.NewRequest("POST", mcpSrv.URL+"/mcp", strings.NewReader(initReq))
+		r.Header.Set("Authorization", "Bearer "+tok)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Accept", "application/json, text/event-stream")
+		resp, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp
+	}
+	if resp := post(); resp.StatusCode != 200 {
+		t.Fatalf("MCP service with the role: %d", resp.StatusCode)
+	}
+
+	// Taking the role away ends the token's use of MCP at once.
+	admin.do("PUT", "/api/v1/users/"+itoa(danaID), map[string]any{"roles": []string{"config_read", "analytics"}, "scope": []string{"*"}}, nil)
+	if code := c.do("GET", "/api/v1/proxy-hosts", nil, nil); code != 403 {
+		t.Errorf("MCP token after the role was removed: %d", code)
+	}
+	svc2 := mcpsvc.New(mcpsvc.Options{API: srv.URL, PublicURL: "https://" + mcpHost + "/mcp", Version: "test"}) // no cached check
+	mcpSrv.Config.Handler = svc2.Handler()
+	if resp := post(); resp.StatusCode != 403 || !strings.Contains(resp.Header.Get("WWW-Authenticate"), "insufficient_scope") {
+		t.Errorf("MCP service without the role: %d %q", resp.StatusCode, resp.Header.Get("WWW-Authenticate"))
+	}
+}

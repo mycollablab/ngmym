@@ -7,6 +7,14 @@ binaries are attached to each release.
 
 Nothing yet.
 
+## v0.1.11
+
+- Using the MCP service is now a permission of its own: the role "Use the
+  MCP service" (`mcp`), granted per user under Settings, Users, and the
+  scope `mcp` on MCP tokens. Administrators have it. Without it a person
+  cannot allow an assistant; removing it ends the assistant's access at
+  once. Non-administrators who used MCP before need the role granted.
+
 ## v0.1.10
 
 - Service log (Server, Service log, and `GET /api/v1/system/log`,

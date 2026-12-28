@@ -405,7 +405,7 @@ func (s *server) createUser(w http.ResponseWriter, r *http.Request, id *identity
 // access is what an administrator grants a user.
 type access struct {
 	IsAdmin bool     `json:"is_admin"`
-	Roles   []string `json:"roles"` // config_read, config_write, analytics
+	Roles   []string `json:"roles"` // config_read, config_write, analytics, mcp
 	Scope   []string `json:"scope"` // ["*"] or domains; empty means everything
 }
 
@@ -419,7 +419,7 @@ func (a *access) normalize() error {
 	roles := []string{}
 	for _, r := range a.Roles {
 		if !ValidRoles[r] {
-			return &validate.Error{Msg: "roles must be config_read, config_write or analytics"}
+			return &validate.Error{Msg: "roles must be config_read, config_write, analytics or mcp"}
 		}
 		if !seen[r] {
 			seen[r] = true

@@ -410,6 +410,7 @@ scopes it was given, and never gets more than its user's roles allow:
 | `bots:read`, `bots:write` | Bot protection status and bans |
 | `analytics:read` | Dashboards, the analytics REST and GraphQL APIs, `/metrics` |
 | `admin` | Everything only administrators may do: users, settings, audit log, upgrades, cluster, OAuth |
+| `mcp` | Use ngmym through the MCP service (needed by every MCP token, with the scopes of what it does) |
 
 A token can also be limited to some domains, on top of its user's own limit.
 Tokens made before scopes existed keep working: "read" means everything the
@@ -498,6 +499,10 @@ certificate for that name, and who may reach it. Clients then connect to
   one), and **analytics** queries traffic data through GraphQL. Field notes
   and the GraphQL guide are only sent when the model asks for them, and large
   results come back as download links (valid 10 minutes) instead of text.
+- Using it is a permission of its own: grant "Use the MCP service" (role
+  `mcp`) under Settings, Users; administrators have it. Without it a person
+  cannot allow an assistant, and taking it away ends the assistant's access
+  at once.
 - Sign-in is OAuth at the MCP address itself: the client registers itself
   (dynamic client registration), the person signs in with their ngmym account
   (or an identity provider) and allows it. The assistant can then do what the

@@ -42,7 +42,7 @@ type Options struct {
 }
 
 // Scopes the service asks for and its tokens carry.
-var Scopes = []string{"analytics:read", "hosts:read", "hosts:write", "offline_access"}
+var Scopes = []string{"analytics:read", "hosts:read", "hosts:write", "mcp", "offline_access"}
 
 // Service is the MCP service.
 type Service struct {
@@ -91,7 +91,10 @@ func (s *Service) Handler() http.Handler {
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	protected := auth.RequireBearerToken(s.verify, &auth.RequireBearerTokenOptions{
 		ResourceMetadataURL: s.origin() + "/.well-known/oauth-protected-resource",
-		Scopes:              nil, // the scopes are checked by ngmym on every call
+		// Using the MCP service needs the mcp scope (and so the user's mcp
+		// role); without it the client gets 403 insufficient_scope. What the
+		// tools may do is checked by ngmym on every call.
+		Scopes: []string{"mcp"},
 	})(handler)
 
 	mux := http.NewServeMux()

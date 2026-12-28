@@ -15,10 +15,11 @@ const (
 	RoleConfigRead  = "config_read"
 	RoleConfigWrite = "config_write" // includes reading
 	RoleAnalytics   = "analytics"
+	RoleMCP         = "mcp" // use ngmym through the MCP service (AI assistants)
 )
 
 // ValidRoles is the set a user may be given.
-var ValidRoles = map[string]bool{RoleConfigRead: true, RoleConfigWrite: true, RoleAnalytics: true}
+var ValidRoles = map[string]bool{RoleConfigRead: true, RoleConfigWrite: true, RoleAnalytics: true, RoleMCP: true}
 
 // can reports whether the identity holds a role.
 // For a token this is what its scopes allow, not only its user's roles.

@@ -24,6 +24,7 @@ const (
 	ScopeBotsWrite     = "bots:write"
 	ScopeAnalyticsRead = "analytics:read" // dashboards, GraphQL, Prometheus metrics
 	ScopeAdmin         = "admin"          // users, settings, audit log, upgrades, cluster, OAuth clients, identity providers
+	ScopeMCP           = "mcp"            // use ngmym through the MCP service
 	ScopeOpenID        = "openid"         // OpenID Connect: an id_token for the signed-in user
 	ScopeProfile       = "profile"        // name in the id_token and userinfo
 	ScopeEmail         = "email"          // email in the id_token and userinfo
@@ -49,6 +50,7 @@ var PermissionScopes = []ScopeInfo{
 	{ScopeBotsWrite, "Ban and unban addresses"},
 	{ScopeAnalyticsRead, "View analytics and metrics"},
 	{ScopeAdmin, "Administer ngmym: users, settings, audit log, upgrades, cluster, OAuth"},
+	{ScopeMCP, "Use ngmym through the MCP service (AI assistants)"},
 }
 
 // IdentityScopes are the OpenID Connect scopes: about the user, not the API.
@@ -144,6 +146,8 @@ func roleScopes(u store.User) map[string]bool {
 			}
 		case RoleAnalytics:
 			out[ScopeAnalyticsRead] = true
+		case RoleMCP:
+			out[ScopeMCP] = true
 		}
 	}
 	return out

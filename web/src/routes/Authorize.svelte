@@ -9,6 +9,7 @@
     scopes: { name: string; label: string; granted: boolean }[];
     redirect_host: string;
     remembered: boolean;
+    mcp_denied?: boolean;
   }
   const req = route.query.get('req') ?? '';
   let info = $state<Info | null>(null);
@@ -47,6 +48,11 @@
       <p class="muted">Loading...</p>
     {:else}
       <h1><span class="app">{info.client.name}</span> wants to use your ngmym account</h1>
+      {#if info.mcp_denied}
+        <div class="notice error" role="alert">Your account may not use the MCP service. An administrator can allow it under Settings, Users
+          ("Use the MCP service").</div>
+        <div class="row"><button disabled={busy} onclick={() => answer(false)}>Back to the application</button></div>
+      {:else}
       <p class="muted">Signed in as {auth.user?.email}. After you answer, you go back to <span class="mono">{info.redirect_host}</span>.</p>
       <ul>
         {#each info.scopes.filter((s) => s.granted) as s}<li>{s.label}</li>{/each}
@@ -60,6 +66,7 @@
         <button class="primary" disabled={busy} onclick={() => answer(true)}>Allow</button>
         <button disabled={busy} onclick={() => answer(false)}>Decline</button>
       </div>
+      {/if}
     {/if}
   </div>
 </div>
