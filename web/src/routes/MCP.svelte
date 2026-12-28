@@ -78,7 +78,8 @@
       <p class="muted">An MCP server for AI assistants such as Claude, ChatGPT or an IDE. It has two tools: <b>config</b> reads, creates and changes
         proxy hosts and turns them on or off (it can never delete one), and <b>analytics</b> queries traffic data through GraphQL, handing back download
         links for anything large. People sign in with their ngmym account and allow the assistant; it can then do what their roles allow, within those
-        two tools. It runs as its own process, which ngmym starts and watches while it is turned on.</p>
+        two tools. Using it is a permission of its own: grant "Use the MCP service" under <a href="#/settings">Settings, Users</a>
+        (administrators have it). It runs as its own process, which ngmym starts and watches while it is turned on.</p>
     </header>
   </section>
 

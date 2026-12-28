@@ -182,6 +182,10 @@ func (s *server) guard(lv level, h handler) http.Handler {
 		}
 		need := requiredScope(lv, r)
 		switch {
+		case id != nil && id.mcp && !id.has(ScopeMCP) && r.URL.Path != "/api/v1/auth/me":
+			// The MCP service is a permission of its own (role and scope mcp).
+			writeError(w, http.StatusForbidden, "this account or token may not use the MCP service (it needs the mcp role and scope)")
+			return
 		case id != nil && id.mcp && !mcpAllowed(r):
 			writeError(w, http.StatusForbidden, "tokens for the MCP service can read and change proxy hosts and read analytics, nothing else, and cannot delete")
 			return

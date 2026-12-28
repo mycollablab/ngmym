@@ -467,8 +467,10 @@ func (s *server) consentInfo(w http.ResponseWriter, r *http.Request, id *identit
 	if u, err := url.Parse(a.RedirectURI); err == nil && u.Host != "" {
 		host = u.Host
 	}
+	// An assistant asking for the MCP service needs the user's mcp role.
+	mcpDenied := a.Resource != "" && !roleScopes(id.User)[ScopeMCP]
 	writeJSON(w, http.StatusOK, map[string]any{"client": map[string]string{"client_id": c.ClientID, "name": c.Name},
-		"scopes": items, "redirect_host": host, "remembered": remembered})
+		"scopes": items, "redirect_host": host, "remembered": remembered && !mcpDenied, "mcp_denied": mcpDenied})
 }
 
 func (s *server) consentAnswer(w http.ResponseWriter, r *http.Request, id *identity) {
@@ -502,6 +504,10 @@ func (s *server) consentAnswer(w http.ResponseWriter, r *http.Request, id *ident
 		return
 	}
 	granted := grantable(id.User, strings.Fields(a.Scope))
+	if a.Resource != "" && !roleScopes(id.User)[ScopeMCP] {
+		writeError(w, http.StatusForbidden, "your account may not use the MCP service; an administrator can allow it under Settings, Users")
+		return
+	}
 	now := s.Now()
 	code, err := oauth.Seal(s.Box, codePurpose, authzCode{ID: randomID(), ClientID: c.ClientID, UserID: id.User.ID, Scope: strings.Join(granted, " "),
 		RedirectURI: a.RedirectURI, Challenge: a.Challenge, Nonce: a.Nonce, AuthTime: now.Unix(), Resource: a.Resource, Expires: now.Add(codeTTL).Unix()})
@@ -780,7 +786,7 @@ func (s *server) tokenForClient(w http.ResponseWriter, r *http.Request, c store.
 }
 
 // MCPScopes are what clients that register through the MCP address may get.
-var MCPScopes = []string{ScopeAnalyticsRead, ScopeHostsRead, ScopeHostsWrite, ScopeOfflineAccess}
+var MCPScopes = []string{ScopeAnalyticsRead, ScopeHostsRead, ScopeHostsWrite, ScopeMCP, ScopeOfflineAccess}
 
 // register is RFC 7591 dynamic client registration, open only while the
 // MCP service is published: MCP clients register themselves with just the

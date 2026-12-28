@@ -245,7 +245,7 @@ func userAdd(ctx context.Context, args []string) error {
 		email = fs.String("email", "", "email address (required)")
 		name = fs.String("name", "", "display name")
 		admin = fs.Bool("admin", false, "make the user an administrator")
-		roles = fs.String("roles", "config_read,config_write,analytics", "comma-separated: config_read, config_write, analytics")
+		roles = fs.String("roles", "config_read,config_write,analytics", "comma-separated: config_read, config_write, analytics, mcp")
 		scope = fs.String("scope", "*", "domains the roles are limited to, comma-separated (app.example.com,*.example.com); * for all")
 	})
 	if err != nil {
@@ -263,8 +263,8 @@ func userAdd(ctx context.Context, args []string) error {
 		if r = strings.TrimSpace(r); r == "" {
 			continue
 		}
-		if r != "config_read" && r != "config_write" && r != "analytics" {
-			return usageError("--roles takes config_read, config_write and analytics")
+		if r != "config_read" && r != "config_write" && r != "analytics" && r != "mcp" {
+			return usageError("--roles takes config_read, config_write, analytics and mcp")
 		}
 		roleList = append(roleList, r)
 	}

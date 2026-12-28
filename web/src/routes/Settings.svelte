@@ -175,12 +175,12 @@
   // ---- users (administrators) ----
   let users = $state<User[]>([]);
   let addingUser = $state(false);
-  const blankUser = () => ({ id: 0, email: '', name: '', password: '', disabled: false, is_admin: false, config_read: true, config_write: false, analytics: true, everywhere: true, domains: '' });
+  const blankUser = () => ({ id: 0, email: '', name: '', password: '', disabled: false, is_admin: false, config_read: true, config_write: false, analytics: true, mcp: false, everywhere: true, domains: '' });
   let userForm = $state(blankUser());
 
   // The form's checkboxes and text, as the API's roles and scope.
   function accessOf(f: typeof userForm) {
-    const roles = [f.config_write ? 'config_write' : f.config_read ? 'config_read' : '', f.analytics ? 'analytics' : ''].filter(Boolean);
+    const roles = [f.config_write ? 'config_write' : f.config_read ? 'config_read' : '', f.analytics ? 'analytics' : '', f.mcp ? 'mcp' : ''].filter(Boolean);
     const scope = f.everywhere ? ['*'] : f.domains.split(/[\s,]+/).filter(Boolean);
     return { is_admin: f.is_admin, roles, scope };
   }
@@ -191,12 +191,12 @@
   function editUser(u: User) {
     userForm = { id: u.id, email: u.email, name: u.name, password: '', disabled: u.disabled, is_admin: u.is_admin,
       config_read: u.roles.includes('config_read') || u.roles.includes('config_write'), config_write: u.roles.includes('config_write'),
-      analytics: u.roles.includes('analytics'), everywhere: u.scope.includes('*'), domains: u.scope.filter((d) => d !== '*').join('\n') };
+      analytics: u.roles.includes('analytics'), mcp: u.roles.includes('mcp'), everywhere: u.scope.includes('*'), domains: u.scope.filter((d) => d !== '*').join('\n') };
     userError = '';
     addingUser = true;
   }
   const roleText = (u: User) => u.is_admin ? 'Administrator'
-    : [u.roles.includes('config_write') ? 'Change configuration' : u.roles.includes('config_read') ? 'View configuration' : '', u.roles.includes('analytics') ? 'Analytics' : ''].filter(Boolean).join(', ') || 'No access';
+    : [u.roles.includes('config_write') ? 'Change configuration' : u.roles.includes('config_read') ? 'View configuration' : '', u.roles.includes('analytics') ? 'Analytics' : '', u.roles.includes('mcp') ? 'MCP' : ''].filter(Boolean).join(', ') || 'No access';
   // Which identity providers each user signs in with.
   let allIdentities = $state<UserIdentity[]>([]);
   const viaOf = (u: User) => [...new Set(allIdentities.filter((i) => i.user_id === u.id).map((i) => providerLabel(i.provider)))];
@@ -746,6 +746,7 @@
           <label class="check"><input type="checkbox" bind:checked={userForm.config_read} disabled={userForm.config_write} /> View configuration (hosts, certificates, access lists)</label>
           <label class="check"><input type="checkbox" bind:checked={userForm.config_write} onchange={() => { if (userForm.config_write) userForm.config_read = true; }} /> Change configuration</label>
           <label class="check"><input type="checkbox" bind:checked={userForm.analytics} /> View analytics</label>
+          <label class="check"><input type="checkbox" bind:checked={userForm.mcp} /> Use the MCP service (AI assistants, within the roles above)</label>
         </fieldset>
         <fieldset class="access">
           <legend>For which domains</legend>
