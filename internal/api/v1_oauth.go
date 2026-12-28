@@ -335,10 +335,22 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request) {
 		s.authorizeError(w, r, redirect, state, "invalid_request", "PKCE with code_challenge_method=S256 is required")
 		return
 	}
-	scopes, err := parseScopes(q.Get("scope"), false)
-	if err != nil {
-		s.authorizeError(w, r, redirect, state, "invalid_scope", err.Error())
-		return
+	var scopes []string
+	if c.Dynamic {
+		// Clients that registered themselves ask for whatever they were
+		// built to ask for: keep what this client may have, drop the rest.
+		for _, sc := range strings.Fields(q.Get("scope")) {
+			if slices.Contains(c.Scopes, sc) && !slices.Contains(scopes, sc) {
+				scopes = append(scopes, sc)
+			}
+		}
+		slices.Sort(scopes)
+	} else {
+		var err error
+		if scopes, err = parseScopes(q.Get("scope"), false); err != nil {
+			s.authorizeError(w, r, redirect, state, "invalid_scope", err.Error())
+			return
+		}
 	}
 	if len(scopes) == 0 {
 		// No scope asked for (common with MCP clients): what the client may get.
@@ -802,8 +814,16 @@ func (s *server) register(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusBadRequest, "invalid_client_metadata", "the body must be a JSON object")
 		return
 	}
-	if in.TokenEndpointAuthMethod != "" && in.TokenEndpointAuthMethod != "none" {
-		fail(http.StatusBadRequest, "invalid_client_metadata", "only public clients (token_endpoint_auth_method none, with PKCE) can register")
+	// Public clients (none) and confidential ones (a secret, sent in the
+	// form or with HTTP Basic) may register; claude.ai registers as a
+	// confidential client. PKCE is required either way.
+	method := in.TokenEndpointAuthMethod
+	switch method {
+	case "":
+		method = "none" // a client that names no method gets the public kind, which needs no secret to be kept
+	case "none", "client_secret_post", "client_secret_basic":
+	default:
+		fail(http.StatusBadRequest, "invalid_client_metadata", "token_endpoint_auth_method must be none, client_secret_post or client_secret_basic")
 		return
 	}
 	for _, g := range in.GrantTypes {
@@ -835,13 +855,28 @@ func (s *server) register(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	secret := ""
+	if method != "none" {
+		var hash []byte
+		if secret, hash, err = auth.NewToken("ngmym_cs_"); err == nil {
+			c, err = s.Store.SaveOAuthClient(r.Context(), c, hash, false)
+		}
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+	}
 	s.Store.Audit(r.Context(), 0, "register", "oauth_client", c.ID, map[string]any{"name": c.Name, "redirect_uris": c.RedirectURIs, "ip": clientIP(r)})
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusCreated, map[string]any{
+	out := map[string]any{
 		"client_id": c.ClientID, "client_id_issued_at": c.CreatedAt, "client_name": c.Name, "redirect_uris": c.RedirectURIs,
 		"grant_types": []string{"authorization_code", "refresh_token"}, "response_types": []string{"code"},
-		"token_endpoint_auth_method": "none", "scope": strings.Join(MCPScopes, " "),
-	})
+		"token_endpoint_auth_method": method, "scope": strings.Join(MCPScopes, " "),
+	}
+	if secret != "" {
+		out["client_secret"], out["client_secret_expires_at"] = secret, 0
+	}
+	writeJSON(w, http.StatusCreated, out)
 }
 
 func (s *server) revoke(w http.ResponseWriter, r *http.Request) {
