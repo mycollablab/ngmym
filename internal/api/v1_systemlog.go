@@ -29,22 +29,21 @@ func (s *server) registerServiceLog() {
 		} else {
 			f.Level = slog.LevelDebug
 		}
-		for name, dst := range map[string]any{"after": &f.After, "limit": &f.Limit} {
-			v := q.Get(name)
-			if v == "" {
-				continue
-			}
+		if v := q.Get("after"); v != "" {
 			n, err := strconv.ParseUint(v, 10, 64)
 			if err != nil {
-				writeError(w, http.StatusBadRequest, name+" must be a number")
+				writeError(w, http.StatusBadRequest, "after must be a line number")
 				return
 			}
-			switch d := dst.(type) {
-			case *uint64:
-				*d = n
-			case *int:
-				*d = int(n)
+			f.After = n
+		}
+		if v := q.Get("limit"); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 1 || n > 5000 {
+				writeError(w, http.StatusBadRequest, "limit must be between 1 and 5000")
+				return
 			}
+			f.Limit = n
 		}
 		res := s.ServiceLog.Query(f)
 		if q.Get("format") == "text" {

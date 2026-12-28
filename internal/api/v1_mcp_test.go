@@ -312,8 +312,10 @@ func TestServiceLogAPI(t *testing.T) {
 	if admin.do("GET", "/api/v1/system/log?level=warn", nil, &res); len(res.Lines) != 1 || res.Lines[0].Msg != "something odd" {
 		t.Errorf("warn lines: %+v", res.Lines)
 	}
-	if code := admin.do("GET", "/api/v1/system/log?level=loud", nil, nil); code != 400 {
-		t.Errorf("bad level: %d", code)
+	for _, bad := range []string{"level=loud", "limit=0", "limit=99999999999999999999", "limit=5001", "after=-1"} {
+		if code := admin.do("GET", "/api/v1/system/log?"+bad, nil, nil); code != 400 {
+			t.Errorf("%s: %d, want 400", bad, code)
+		}
 	}
 	req, _ := http.NewRequest("GET", srv.URL+"/api/v1/system/log?format=text", nil)
 	resp, err := admin.http.Do(req)
