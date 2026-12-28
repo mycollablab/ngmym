@@ -77,6 +77,58 @@ func mcpToken(t *testing.T, srv *httptest.Server, st *store.Store, user *client)
 	return tok["access_token"].(string)
 }
 
+// TestMCPConfidentialRegistration follows claude.ai: it registers with a
+// secret (client_secret_post), asks for a scope ngmym does not know, and
+// sends the secret in the token request.
+func TestMCPConfidentialRegistration(t *testing.T) {
+	srv, st, setup := newOAuthServer(t, false, nil)
+	admin := adminOf(t, srv, setup)
+	cert := int64(1)
+	st.SetMCPSite(context.Background(), store.MCPSite{Enabled: true, FQDN: mcpHost, Port: 443, CertificateID: &cert})
+	viaMCP := &http.Client{Transport: hostAs{mcpHost, nil}}
+	reg := `{"client_name":"Claude","redirect_uris":["https://claude.ai/api/mcp/auth_callback"],"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"token_endpoint_auth_method":"client_secret_post"}`
+	resp, err := viaMCP.Post(srv.URL+"/oauth/register", "application/json", strings.NewReader(reg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c map[string]any
+	json.NewDecoder(resp.Body).Decode(&c)
+	resp.Body.Close()
+	if resp.StatusCode != 201 || c["client_secret"] == nil || c["token_endpoint_auth_method"] != "client_secret_post" {
+		t.Fatalf("confidential registration: %d %v", resp.StatusCode, c)
+	}
+	cid, secret := c["client_id"].(string), c["client_secret"].(string)
+	verifier, challenge := pkce()
+	back := authorizeCode(t, admin, url.Values{"response_type": {"code"}, "client_id": {cid}, "redirect_uri": {"https://claude.ai/api/mcp/auth_callback"},
+		"code_challenge": {challenge}, "code_challenge_method": {"S256"}, "state": {"s"}, "scope": {"claudeai hosts:read"},
+		"resource": {"https://" + mcpHost + "/mcp"}})
+	if back.Query().Get("code") == "" {
+		t.Fatalf("authorize with an unknown scope: %s", back)
+	}
+	form := url.Values{"grant_type": {"authorization_code"}, "client_id": {cid}, "code": {back.Query().Get("code")},
+		"redirect_uri": {"https://claude.ai/api/mcp/auth_callback"}, "code_verifier": {verifier}}
+	if st2, _ := tokenRequest(t, srv.URL, nil, form, "", ""); st2 != 401 {
+		t.Errorf("token without the secret: %d", st2)
+	}
+	form.Set("client_secret", secret)
+	st2, tok := tokenRequest(t, srv.URL, nil, form, "", "")
+	if st2 != 200 || tok["scope"] != "hosts:read" {
+		t.Fatalf("token with client_secret_post: %d %v", st2, tok)
+	}
+	var me struct {
+		MCP bool `json:"mcp"`
+	}
+	if bearer(t, srv.URL, tok["access_token"].(string), nil).do("GET", "/api/v1/auth/me", nil, &me); !me.MCP {
+		t.Error("the token is not bound to the MCP address")
+	}
+	// Methods that need keys or certificates are refused.
+	resp, _ = viaMCP.Post(srv.URL+"/oauth/register", "application/json", strings.NewReader(`{"redirect_uris":["https://x.example/cb"],"token_endpoint_auth_method":"private_key_jwt"}`))
+	if resp.StatusCode != 400 {
+		t.Errorf("private_key_jwt registration: %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+}
+
 func TestMCPTokens(t *testing.T) {
 	srv, st, setup := newOAuthServer(t, false, nil)
 	admin := adminOf(t, srv, setup)

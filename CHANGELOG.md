@@ -7,6 +7,14 @@ binaries are attached to each release.
 
 Nothing yet.
 
+## v0.1.10
+
+- Fix: claude.ai could not connect to the MCP service ("cannot sign in",
+  no sign-in page). Clients may now register with a client secret
+  (client_secret_post or client_secret_basic), as claude.ai does, besides as
+  public clients; scopes a self-registered client asks for that ngmym does
+  not know are ignored instead of failing the sign-in.
+
 ## v0.1.9
 
 - MCP service for AI assistants (Server, MCP service): published at a name
