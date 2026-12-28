@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>API · ngmym</title>
-<meta name="description" content="The REST and GraphQL API of ngmym: authentication, every endpoint, analytics queries, and a Postman collection.">
+<meta name="description" content="The REST and GraphQL API of ngmym: scoped tokens, OAuth 2.0, every endpoint, analytics queries, the MCP service, and a Postman collection.">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f7f5a'/%3E%3Ctext x='16' y='22' font-family='system-ui,sans-serif' font-size='17' font-weight='800' text-anchor='middle' fill='white'%3EN%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
@@ -25,12 +25,12 @@
 
 <section class="hero small">
   <h1>API</h1>
-  <p class="lede">Everything the web interface does goes through the same API, and it is open to you: REST for the configuration, REST and GraphQL for analytics, and Prometheus metrics.</p>
+  <p class="lede">Everything the web interface does goes through the same API, and it is open to you: REST for the configuration, REST and GraphQL for analytics, Prometheus metrics, OAuth 2.0 for applications, and an MCP service for AI assistants.</p>
   <div class="cta">
     <a class="btn primary" href="ngmym.postman_collection.json" download>Download the Postman collection</a>
     <a class="btn" href="#reference">Endpoint reference</a>
   </div>
-  <p class="note left">90 requests with example bodies. Import the file in Postman, then set the collection variables <code>base_url</code> and <code>token</code>.</p>
+  <p class="note left">119 requests with example bodies. Import the file in Postman, then set the collection variables <code>base_url</code> and <code>token</code>.</p>
 </section>
 
 <section id="auth">
@@ -38,12 +38,45 @@
   <p>Create an API token in the web interface under <b>Settings</b>, and send it with every request:</p>
   <div class="code"><pre><code id="c1">curl -H "Authorization: Bearer ngmym_..." https://ngmym.example.com/api/v1/proxy-hosts</code></pre><button type="button" class="copy" data-copy="c1">Copy</button></div>
   <ul class="plain">
-    <li>A token is made with scope <code>read</code> or <code>write</code>. A read token can only look.</li>
-    <li>A token can do no more than the account that created it. The "Needs" column below names what each request takes: <code>read</code> and <code>write</code> are the configuration roles, <code>analytics</code> is the analytics role, and <code>administrator</code> means an administrator's token.</li>
-    <li>Accounts can be limited to certain domains. Their tokens then see and change only hosts under those domains.</li>
-    <li>Tokens are shown once when created, and can only be created from a signed-in browser session, not with another token.</li>
+    <li>A token carries <b>scopes</b>, chosen when it is made, and never does more than the account that created it may do at the time of the request. The "Needs" column of the <a href="#reference">reference</a> names the scope of each request.</li>
+    <li>Tokens and accounts can be limited to certain domains. They then see and change only hosts under those domains.</li>
+    <li>Tokens are shown once when created, and can only be created from a signed-in browser session, not with another token. Tokens from before scopes existed keep working: <code>read</code> means everything the account can see, <code>write</code> everything it can do.</li>
     <li>The installer's certificate is self-signed. Until you assign a trusted one, pass <code>-k</code> to curl, or better, <code>--cacert</code> with the certificate.</li>
   </ul>
+  <h3 id="scopes">Scopes</h3>
+  <table class="codes"><tbody>
+    <tr><td><code>hosts:read</code> <code>hosts:write</code></td><td>Proxy, redirection and 404 hosts, streams, access lists, error pages</td></tr>
+    <tr><td><code>certs:read</code> <code>certs:write</code></td><td>Certificates, certificate authorities, DNS credentials</td></tr>
+    <tr><td><code>nginx:read</code> <code>nginx:write</code></td><td>nginx options, status, revisions, apply and rollback, the admin interface's settings</td></tr>
+    <tr><td><code>bots:read</code> <code>bots:write</code></td><td>Bot protection status and bans</td></tr>
+    <tr><td><code>analytics:read</code></td><td>The analytics REST and GraphQL APIs, <code>/metrics</code></td></tr>
+    <tr><td><code>admin</code></td><td>What only administrators may do: users, settings, the activity and service logs, upgrades, cluster, OAuth applications, identity providers, the MCP service</td></tr>
+    <tr><td><code>mcp</code></td><td>Use the MCP service (every MCP token needs it, besides the scopes of what it does)</td></tr>
+  </tbody></table>
+  <p>A user's roles grant the matching scopes: View configuration the <code>:read</code> ones, Change configuration also the <code>:write</code> ones, View analytics <code>analytics:read</code>, Use the MCP service <code>mcp</code>; administrators have all.</p>
+</section>
+
+<section id="oauth">
+  <h2>OAuth 2.0 and OpenID Connect</h2>
+  <p>Applications can get scoped, short-lived access tokens instead of API tokens. Register them under <b>Server, Sign-in and OAuth</b>; the metadata is at <code>/.well-known/openid-configuration</code>.</p>
+  <div class="two">
+    <div>
+      <h3>For a user</h3>
+      <p>Authorization code with PKCE (S256, required). The user signs in to ngmym and allows the scopes on a consent screen; the application gets at most what the user's roles allow. Ask for <code>offline_access</code> for a refresh token (30 days, replaced on every use; a reused one ends the whole chain) and <code>openid profile email</code> for an id_token and <code>/oauth/userinfo</code>.</p>
+    </div>
+    <div>
+      <h3>For a machine</h3>
+      <p>Client credentials: a confidential application signs in with its client ID and secret and gets exactly the scopes the administrator gave it.</p>
+      <div class="code"><pre><code id="c5">curl -u "$CLIENT_ID:$CLIENT_SECRET"   -d grant_type=client_credentials -d scope=hosts:read   https://ngmym.example.com/oauth/token</code></pre><button type="button" class="copy" data-copy="c5">Copy</button></div>
+    </div>
+  </div>
+  <p>Access tokens are JWTs signed with ES256 (keys at <code>/oauth/jwks</code>), valid 15 minutes. Disabling an application or a user ends their tokens at once. People can also sign in to ngmym through an OpenID Connect identity provider (Entra ID, Okta, Google Workspace, Keycloak and others); see the <a href="#oauth-and-single-sign-on">reference</a>.</p>
+</section>
+
+<section id="mcp">
+  <h2>MCP service</h2>
+  <p>ngmym can publish an MCP server at a name of its own, such as <code>https://mcp.example.com/mcp</code>, for AI assistants like Claude and ChatGPT. It has two tools: <b>config</b> lists, reads, creates and changes proxy hosts and turns them on or off (it never deletes one), and <b>analytics</b> queries the GraphQL API, returning large results as download links valid 10 minutes.</p>
+  <p>Clients register themselves at that address (RFC 7591) and people sign in there with OAuth; tokens are bound to the MCP address (RFC 8707), need the <code>mcp</code> scope, and only reach proxy hosts and analytics. Turn it on under <b>Server, MCP service</b>, or with <code>PUT /api/v1/mcp</code>.</p>
 </section>
 
 <section id="basics">
@@ -67,7 +100,7 @@
         <tr><td><code>200</code> <code>201</code></td><td>Done.</td></tr>
         <tr><td><code>400</code></td><td>Something in the request is not valid. <code>error</code> says what.</td></tr>
         <tr><td><code>401</code></td><td>No token, or one that is unknown or expired.</td></tr>
-        <tr><td><code>403</code></td><td>The token may not do this.</td></tr>
+        <tr><td><code>403</code></td><td>The token may not do this: <code>WWW-Authenticate</code> names the missing scope.</td></tr>
         <tr><td><code>404</code></td><td>No such object, or one outside the account's domains. Analytics requests answer 404 where analytics are off.</td></tr>
         <tr><td><code>409</code></td><td>In the way of something else: a domain or port already in use, an object still referenced.</td></tr>
         <tr><td><code>422</code></td><td>nginx rejected the change. Nothing was saved.</td></tr>
@@ -99,7 +132,11 @@
   <div class="code"><pre><code id="c4">curl -X POST https://ngmym.example.com/api/graphql \
   -H "Authorization: Bearer $NGMYM_TOKEN" -H "Content-Type: application/json" \
   -d '{"query": "{ summary(filter: {from: \"-6h\"}) { requests errorRate uniqueClients } top(filter: {from: \"-6h\"}, dimension: PATH, limit: 5) { key requests } }"}'</code></pre><button type="button" class="copy" data-copy="c4">Copy</button></div>
-  <p>The schema, with a description of every field, is served at <code>/api/graphql/schema</code>.</p>
+  <p>The schema, with a description of every field, is served at <code>/api/graphql/schema</code>. The dimension <code>BLOCKED</code> and the filter <code>blocked</code> show why bot protection stopped requests.</p>
+
+  <h3>ngmym's own log</h3>
+  <div class="code"><pre><code id="c6">curl -H "Authorization: Bearer $NGMYM_TOKEN"   "https://ngmym.example.com/api/v1/system/log?level=warn&amp;source=mcp&amp;limit=100"</code></pre><button type="button" class="copy" data-copy="c6">Copy</button></div>
+  <p>The service log needs an administrator's token with the <code>admin</code> scope. Add <code>after=&lt;last&gt;</code> to fetch only newer lines, or <code>format=text</code> for plain text.</p>
 
   <h3>Prometheus</h3>
   <div class="code"><pre><code>scrape_configs:
@@ -108,9 +145,10 @@
     static_configs: [{ targets: ["127.0.0.1:8181"] }]</code></pre></div>
 </section>
 
+<!-- reference:start -->
 <section id="reference">
   <h2>Endpoint reference</h2>
-  <p class="gdesc">The Postman collection has an example body for every request that takes one. Paths in braces are ids.</p>
+  <p class="gdesc">The Postman collection has an example body for every request that takes one. Paths in braces are ids. "Needs" is the scope a token must carry (a browser session has the scopes of its user's roles); "admin" also needs an administrator.</p>
   <nav class="toc" aria-label="Groups"><a href="#proxy-hosts">Proxy hosts</a>
     <a href="#redirection-hosts">Redirection hosts</a>
     <a href="#404-hosts">404 hosts</a>
@@ -122,142 +160,189 @@
     <a href="#error-pages">Error pages</a>
     <a href="#analytics">Analytics</a>
     <a href="#cluster">Cluster</a>
+    <a href="#bot-protection">Bot protection</a>
+    <a href="#oauth-and-single-sign-on">OAuth and single sign-on</a>
+    <a href="#mcp-service">MCP service</a>
     <a href="#account-and-administration">Account and administration</a>
     <a href="#browser-sessions">Browser sessions</a></nav>
-  <section class="group" id="proxy-hosts"><h3>Proxy hosts</h3>
+<section class="group" id="proxy-hosts"><h3>Proxy hosts</h3>
 <div class="tablewrap"><table><thead><tr><th>Request</th><th>What it does</th><th>Needs</th></tr></thead><tbody>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/proxy-hosts</code></td><td><b>List</b></td><td class="lv">read</td></tr>
-<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/proxy-hosts</code></td><td><b>Create</b> Adds a host and applies it to nginx. The answer carries the host and the result of the apply. If nginx rejects the host, nothing is saved (422).</td><td class="lv">write</td></tr>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/proxy-hosts/{host_id}</code></td><td><b>Get</b></td><td class="lv">read</td></tr>
-<tr><td class="ep"><span class="m put">PUT</span><code>/api/v1/proxy-hosts/{host_id}</code></td><td><b>Update</b> Send the whole host. Here: a second domain and a backup backend.</td><td class="lv">write</td></tr>
-<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/proxy-hosts/{host_id}/purge-cache</code></td><td><b>Purge cache</b> Empties the response cache of a host that has caching on; 400 for a host without.</td><td class="lv">write</td></tr>
-<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/proxy-hosts/{host_id}</code></td><td><b>Delete</b></td><td class="lv">write</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/proxy-hosts</code></td><td><b>List</b> </td><td class="lv">hosts:read</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/proxy-hosts</code></td><td><b>Create</b> Adds a host and applies it to nginx. The answer carries the host and the result of the apply. If nginx rejects the host, nothing is saved (422).</td><td class="lv">hosts:write</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/proxy-hosts/{host_id}</code></td><td><b>Get</b> </td><td class="lv">hosts:read</td></tr>
+<tr><td class="ep"><span class="m put">PUT</span><code>/api/v1/proxy-hosts/{host_id}</code></td><td><b>Update</b> Send the whole host. Here: a second domain and a backup backend.</td><td class="lv">hosts:write</td></tr>
+<tr><td class="ep"><span class="m put">PUT</span><code>/api/v1/proxy-hosts/{host_id}</code></td><td><b>Turn on bot protection</b> Bot protection is part of the host&#x27;s options (options.bots); send the whole host, as for Update. Every rule is off until set: categories (empty, scanner, ai, seo, search, social, tool, other) take &quot;block&quot; or &quot;limit&quot;; verify_crawlers blocks fake search engines and AI crawlers; block_probes drops /.env, /wp-login.php and the like; auto_ban needs analytics on; country_mode &quot;allow&quot; or &quot;block&quot; with countries; challenge &quot;all&quot; or &quot;paths&quot; with challenge_paths.</td><td class="lv">hosts:write</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/proxy-hosts/{host_id}/purge-cache</code></td><td><b>Purge cache</b> Empties the response cache of a host that has caching on; 400 for a host without.</td><td class="lv">hosts:write</td></tr>
+<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/proxy-hosts/{host_id}</code></td><td><b>Delete</b> </td><td class="lv">hosts:write</td></tr>
 </tbody></table></div></section>
 <section class="group" id="redirection-hosts"><h3>Redirection hosts</h3>
 <div class="tablewrap"><table><thead><tr><th>Request</th><th>What it does</th><th>Needs</th></tr></thead><tbody>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/redirection-hosts</code></td><td><b>List</b></td><td class="lv">read</td></tr>
-<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/redirection-hosts</code></td><td><b>Create</b> The change is applied to nginx at once. If nginx rejects it, nothing is saved and the answer is 422 with nginx&#x27;s message.</td><td class="lv">write</td></tr>
-<tr><td class="ep"><span class="m put">PUT</span><code>/api/v1/redirection-hosts/{redirection_id}</code></td><td><b>Update</b> Send the whole object.</td><td class="lv">write</td></tr>
-<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/redirection-hosts/{redirection_id}</code></td><td><b>Delete</b></td><td class="lv">write</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/redirection-hosts</code></td><td><b>List</b> </td><td class="lv">hosts:read</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/redirection-hosts</code></td><td><b>Create</b> The change is applied to nginx at once. If nginx rejects it, nothing is saved and the answer is 422 with nginx&#x27;s message.</td><td class="lv">hosts:write</td></tr>
+<tr><td class="ep"><span class="m put">PUT</span><code>/api/v1/redirection-hosts/{redirection_id}</code></td><td><b>Update</b> Send the whole object.</td><td class="lv">hosts:write</td></tr>
+<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/redirection-hosts/{redirection_id}</code></td><td><b>Delete</b> </td><td class="lv">hosts:write</td></tr>
 </tbody></table></div></section>
 <section class="group" id="404-hosts"><h3>404 hosts</h3>
 <div class="tablewrap"><table><thead><tr><th>Request</th><th>What it does</th><th>Needs</th></tr></thead><tbody>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/dead-hosts</code></td><td><b>List</b></td><td class="lv">read</td></tr>
-<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/dead-hosts</code></td><td><b>Create</b> The change is applied to nginx at once. If nginx rejects it, nothing is saved and the answer is 422 with nginx&#x27;s message.</td><td class="lv">write</td></tr>
-<tr><td class="ep"><span class="m put">PUT</span><code>/api/v1/dead-hosts/{dead_host_id}</code></td><td><b>Update</b> Send the whole object.</td><td class="lv">write</td></tr>
-<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/dead-hosts/{dead_host_id}</code></td><td><b>Delete</b></td><td class="lv">write</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/dead-hosts</code></td><td><b>List</b> </td><td class="lv">hosts:read</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/dead-hosts</code></td><td><b>Create</b> The change is applied to nginx at once. If nginx rejects it, nothing is saved and the answer is 422 with nginx&#x27;s message.</td><td class="lv">hosts:write</td></tr>
+<tr><td class="ep"><span class="m put">PUT</span><code>/api/v1/dead-hosts/{dead_host_id}</code></td><td><b>Update</b> Send the whole object.</td><td class="lv">hosts:write</td></tr>
+<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/dead-hosts/{dead_host_id}</code></td><td><b>Delete</b> </td><td class="lv">hosts:write</td></tr>
 </tbody></table></div></section>
 <section class="group" id="streams"><h3>Streams</h3>
 <p class="gdesc">Raw TCP and UDP forwarding. Needs nginx&#x27;s stream module.</p>
 <div class="tablewrap"><table><thead><tr><th>Request</th><th>What it does</th><th>Needs</th></tr></thead><tbody>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/streams</code></td><td><b>List</b></td><td class="lv">read</td></tr>
-<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/streams</code></td><td><b>Create</b> The change is applied to nginx at once. If nginx rejects it, nothing is saved and the answer is 422 with nginx&#x27;s message.</td><td class="lv">write</td></tr>
-<tr><td class="ep"><span class="m put">PUT</span><code>/api/v1/streams/{stream_id}</code></td><td><b>Update</b> Send the whole object.</td><td class="lv">write</td></tr>
-<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/streams/{stream_id}</code></td><td><b>Delete</b></td><td class="lv">write</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/streams</code></td><td><b>List</b> </td><td class="lv">hosts:read</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/streams</code></td><td><b>Create</b> The change is applied to nginx at once. If nginx rejects it, nothing is saved and the answer is 422 with nginx&#x27;s message.</td><td class="lv">hosts:write</td></tr>
+<tr><td class="ep"><span class="m put">PUT</span><code>/api/v1/streams/{stream_id}</code></td><td><b>Update</b> Send the whole object.</td><td class="lv">hosts:write</td></tr>
+<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/streams/{stream_id}</code></td><td><b>Delete</b> </td><td class="lv">hosts:write</td></tr>
 </tbody></table></div></section>
 <section class="group" id="access-lists"><h3>Access lists</h3>
 <p class="gdesc">Restrict hosts by visitor address, by login, or both. Assign a list to a proxy host with access_list_id.</p>
 <div class="tablewrap"><table><thead><tr><th>Request</th><th>What it does</th><th>Needs</th></tr></thead><tbody>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/access-lists</code></td><td><b>List</b></td><td class="lv">read</td></tr>
-<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/access-lists</code></td><td><b>Create</b> The change is applied to nginx at once. If nginx rejects it, nothing is saved and the answer is 422 with nginx&#x27;s message.</td><td class="lv">write</td></tr>
-<tr><td class="ep"><span class="m put">PUT</span><code>/api/v1/access-lists/{access_list_id}</code></td><td><b>Update</b> Send the whole object.</td><td class="lv">write</td></tr>
-<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/access-lists/{access_list_id}</code></td><td><b>Delete</b></td><td class="lv">write</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/access-lists</code></td><td><b>List</b> </td><td class="lv">hosts:read</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/access-lists</code></td><td><b>Create</b> The change is applied to nginx at once. If nginx rejects it, nothing is saved and the answer is 422 with nginx&#x27;s message.</td><td class="lv">hosts:write</td></tr>
+<tr><td class="ep"><span class="m put">PUT</span><code>/api/v1/access-lists/{access_list_id}</code></td><td><b>Update</b> Send the whole object.</td><td class="lv">hosts:write</td></tr>
+<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/access-lists/{access_list_id}</code></td><td><b>Delete</b> </td><td class="lv">hosts:write</td></tr>
 </tbody></table></div></section>
 <section class="group" id="certificates"><h3>Certificates</h3>
 <div class="tablewrap"><table><thead><tr><th>Request</th><th>What it does</th><th>Needs</th></tr></thead><tbody>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/certificates</code></td><td><b>List</b></td><td class="lv">read</td></tr>
-<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/certificates</code></td><td><b>Request from Let&#x27;s Encrypt (DNS validation)</b> Queues the request and answers at once; poll Get until status is valid, or read last_error. Wildcards need the dns-01 challenge and a DNS credential. A wildcard does not cover the bare domain: ask for both names.</td><td class="lv">write</td></tr>
-<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/certificates</code></td><td><b>Request from Let&#x27;s Encrypt (HTTP validation)</b> The domain must already reach this server on port 80 from the internet.</td><td class="lv">write</td></tr>
-<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/certificates/custom</code></td><td><b>Upload a certificate</b> The certificate followed by its intermediates, and its private key, both as PEM.</td><td class="lv">write</td></tr>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/certificates/{certificate_id}</code></td><td><b>Get</b></td><td class="lv">read</td></tr>
-<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/certificates/{certificate_id}/renew</code></td><td><b>Renew now</b> Also retries a request that failed.</td><td class="lv">write</td></tr>
-<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/certificates/{certificate_id}</code></td><td><b>Delete</b></td><td class="lv">write</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/certificates</code></td><td><b>List</b> </td><td class="lv">certs:read</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/certificates</code></td><td><b>Request from Let&#x27;s Encrypt (DNS validation)</b> Queues the request and answers at once; poll Get until status is valid, or read last_error. Wildcards need the dns-01 challenge and a DNS credential. A wildcard does not cover the bare domain: ask for both names.</td><td class="lv">certs:write</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/certificates</code></td><td><b>Request from Let&#x27;s Encrypt (HTTP validation)</b> The domain must already reach this server on port 80 from the internet.</td><td class="lv">certs:write</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/certificates/custom</code></td><td><b>Upload a certificate</b> The certificate followed by its intermediates, and its private key, both as PEM.</td><td class="lv">certs:write</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/certificates/{certificate_id}</code></td><td><b>Get</b> </td><td class="lv">certs:read</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/certificates/{certificate_id}/renew</code></td><td><b>Renew now</b> Also retries a request that failed.</td><td class="lv">certs:write</td></tr>
+<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/certificates/{certificate_id}</code></td><td><b>Delete</b> </td><td class="lv">certs:write</td></tr>
 </tbody></table></div></section>
 <section class="group" id="certificate-authorities-and-dns"><h3>Certificate authorities and DNS</h3>
 <div class="tablewrap"><table><thead><tr><th>Request</th><th>What it does</th><th>Needs</th></tr></thead><tbody>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/acme-cas</code></td><td><b>List certificate authorities</b></td><td class="lv">read</td></tr>
-<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/acme-cas</code></td><td><b>Add a certificate authority</b> Any authority that speaks ACME. eab_kid and eab_hmac are for those that ask for external account binding.</td><td class="lv">administrator</td></tr>
-<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/acme-cas/{ca_id}</code></td><td><b>Delete a certificate authority</b></td><td class="lv">administrator</td></tr>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/dns-providers</code></td><td><b>List DNS providers</b> The providers a DNS credential can be made for, with the fields each one takes.</td><td class="lv">read</td></tr>
-<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/dns-providers/reload</code></td><td><b>Reload DNS provider plugins</b> Picks up plugins added to the plugins directory.</td><td class="lv">administrator</td></tr>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/dns-credentials</code></td><td><b>List DNS credentials</b> Secret values are never returned.</td><td class="lv">read</td></tr>
-<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/dns-credentials</code></td><td><b>Add a DNS credential (Route 53)</b> Stored encrypted.</td><td class="lv">administrator</td></tr>
-<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/dns-credentials/{dns_credential_id}</code></td><td><b>Delete a DNS credential</b></td><td class="lv">administrator</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/acme-cas</code></td><td><b>List certificate authorities</b> </td><td class="lv">certs:read</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/acme-cas</code></td><td><b>Add a certificate authority</b> Any authority that speaks ACME. eab_kid and eab_hmac are for those that ask for external account binding.</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/acme-cas/{ca_id}</code></td><td><b>Delete a certificate authority</b> </td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/dns-providers</code></td><td><b>List DNS providers</b> The providers a DNS credential can be made for, with the fields each one takes.</td><td class="lv">certs:read</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/dns-providers/reload</code></td><td><b>Reload DNS provider plugins</b> Picks up plugins added to the plugins directory.</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/dns-credentials</code></td><td><b>List DNS credentials</b> Secret values are never returned.</td><td class="lv">certs:read</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/dns-credentials</code></td><td><b>Add a DNS credential (Route 53)</b> Stored encrypted.</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/dns-credentials/{dns_credential_id}</code></td><td><b>Delete a DNS credential</b> </td><td class="lv">admin</td></tr>
 </tbody></table></div></section>
 <section class="group" id="nginx"><h3>nginx</h3>
 <div class="tablewrap"><table><thead><tr><th>Request</th><th>What it does</th><th>Needs</th></tr></thead><tbody>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/nginx/status</code></td><td><b>Status</b> Whether nginx runs, which generation it serves, and its connection counts.</td><td class="lv">read</td></tr>
-<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/nginx/apply</code></td><td><b>Apply now</b> Renders the configuration again and reloads nginx. Also ends the hold a rollback leaves.</td><td class="lv">write</td></tr>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/nginx/revisions</code></td><td><b>Configuration history</b></td><td class="lv">read</td></tr>
-<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/nginx/revisions/{revision_id}/rollback</code></td><td><b>Roll back to a revision</b></td><td class="lv">write</td></tr>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/nginx/options</code></td><td><b>Get options</b> The server-wide nginx options.</td><td class="lv">read</td></tr>
-<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/nginx/reload</code></td><td><b>Reload</b> Administrators only.</td><td class="lv">administrator</td></tr>
-<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/nginx/restart</code></td><td><b>Restart</b> Administrators only. Drops open connections.</td><td class="lv">administrator</td></tr>
-<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/nginx/stop</code></td><td><b>Stop</b> Administrators only. Every site goes offline, and so does the admin interface, which is served through nginx.</td><td class="lv">administrator</td></tr>
-<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/nginx/start</code></td><td><b>Start</b> Administrators only. Use ngmym&#x27;s direct address (by default http://127.0.0.1:8181) while nginx is stopped.</td><td class="lv">administrator</td></tr>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/nginx/logs</code></td><td><b>List log files</b> Administrators only.</td><td class="lv">administrator</td></tr>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/nginx/logs/error.log</code></td><td><b>Download a log file</b> Administrators only.</td><td class="lv">administrator</td></tr>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/streams/status</code></td><td><b>Stream status</b> Whether TCP and UDP forwarding is available on this server.</td><td class="lv">read</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/nginx/status</code></td><td><b>Status</b> Whether nginx runs, which generation it serves, and its connection counts.</td><td class="lv">nginx:read</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/nginx/apply</code></td><td><b>Apply now</b> Renders the configuration again and reloads nginx. Also ends the hold a rollback leaves.</td><td class="lv">nginx:write</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/nginx/revisions</code></td><td><b>Configuration history</b> </td><td class="lv">nginx:read</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/nginx/revisions/{revision_id}/rollback</code></td><td><b>Roll back to a revision</b> </td><td class="lv">nginx:write</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/nginx/options</code></td><td><b>Get options</b> The server-wide nginx options.</td><td class="lv">nginx:read</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/nginx/reload</code></td><td><b>Reload</b> Administrators only.</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/nginx/restart</code></td><td><b>Restart</b> Administrators only. Drops open connections.</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/nginx/stop</code></td><td><b>Stop</b> Administrators only. Every site goes offline, and so does the admin interface, which is served through nginx.</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/nginx/start</code></td><td><b>Start</b> Administrators only. Use ngmym&#x27;s direct address (by default http://127.0.0.1:8181) while nginx is stopped.</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/nginx/logs</code></td><td><b>List log files</b> Administrators only.</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/nginx/logs/error.log</code></td><td><b>Download a log file</b> Administrators only.</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/streams/status</code></td><td><b>Stream status</b> Whether TCP and UDP forwarding is available on this server.</td><td class="lv">hosts:read</td></tr>
 </tbody></table></div></section>
 <section class="group" id="error-pages"><h3>Error pages</h3>
 <p class="gdesc">Custom pages by status code. Administrators only.</p>
 <div class="tablewrap"><table><thead><tr><th>Request</th><th>What it does</th><th>Needs</th></tr></thead><tbody>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/error-pages</code></td><td><b>List</b></td><td class="lv">read</td></tr>
-<tr><td class="ep"><span class="m put">PUT</span><code>/api/v1/error-pages/502</code></td><td><b>Set the page for 502</b> HTML. Scripts and outside resources are blocked when it is served: style it inline.</td><td class="lv">administrator</td></tr>
-<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/error-pages/502</code></td><td><b>Remove the page for 502</b></td><td class="lv">administrator</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/error-pages</code></td><td><b>List</b> </td><td class="lv">hosts:read</td></tr>
+<tr><td class="ep"><span class="m put">PUT</span><code>/api/v1/error-pages/502</code></td><td><b>Set the page for 502</b> HTML. Scripts and outside resources are blocked when it is served: style it inline.</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/error-pages/502</code></td><td><b>Remove the page for 502</b> </td><td class="lv">admin</td></tr>
 </tbody></table></div></section>
 <section class="group" id="analytics"><h3>Analytics</h3>
 <p class="gdesc">Read from nginx&#x27;s access log. Not available in the lite build or with analytics switched off.</p>
 <div class="tablewrap"><table><thead><tr><th>Request</th><th>What it does</th><th>Needs</th></tr></thead><tbody>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/analytics/summary</code></td><td><b>Summary</b> Requests, errors, data sent, distinct clients and response time percentiles for the range.</td><td class="lv">analytics</td></tr>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/analytics/timeseries</code></td><td><b>Time series</b></td><td class="lv">analytics</td></tr>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/analytics/status</code></td><td><b>Status codes</b></td><td class="lv">analytics</td></tr>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/analytics/latency</code></td><td><b>Response times</b></td><td class="lv">analytics</td></tr>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/analytics/top</code></td><td><b>Top</b></td><td class="lv">analytics</td></tr>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/analytics/requests</code></td><td><b>Request log</b> Newest first. Pass the answer&#x27;s next value as before to get the following page.</td><td class="lv">analytics</td></tr>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/analytics/host-health</code></td><td><b>Host health</b> How the most recent requests of each host went: how many were looked at, how many were answered 502 or 504, and when the last one came. Behind the live state on the proxy hosts page.</td><td class="lv">analytics</td></tr>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/analytics/ingest</code></td><td><b>Ingest health</b> How many log lines arrived, were stored or were lost.</td><td class="lv">analytics</td></tr>
-<tr><td class="ep"><span class="m post">POST</span><code>/api/graphql</code></td><td><b>GraphQL query</b> Several questions in one request. The schema is at /api/graphql/schema.</td><td class="lv">analytics</td></tr>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/graphql/schema</code></td><td><b>GraphQL schema</b></td><td class="lv">analytics</td></tr>
-<tr><td class="ep"><span class="m get">GET</span><code>/metrics</code></td><td><b>Prometheus metrics</b> For a Prometheus scrape job, with a read-only token.</td><td class="lv">analytics</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/analytics/summary?from=-6h</code></td><td><b>Summary</b> Requests, errors, data sent, distinct clients and response time percentiles for the range.</td><td class="lv">analytics:read</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/analytics/timeseries?metric=requests&amp;from=-6h</code></td><td><b>Time series</b> </td><td class="lv">analytics:read</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/analytics/status?from=-6h</code></td><td><b>Status codes</b> </td><td class="lv">analytics:read</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/analytics/latency?from=-6h</code></td><td><b>Response times</b> </td><td class="lv">analytics:read</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/analytics/top?dim=path&amp;limit=20&amp;from=-6h</code></td><td><b>Top</b> </td><td class="lv">analytics:read</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/analytics/top?dim=blocked&amp;limit=20&amp;from=-24h</code></td><td><b>Why bot protection stopped requests</b> The reasons: banned, fake_crawler, country, probe, bot:&lt;category&gt;, challenge. The row with no key is everything that was let through. Filter any other query with blocked=&lt;reason&gt;.</td><td class="lv">analytics:read</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/analytics/requests?limit=100&amp;from=-6h</code></td><td><b>Request log</b> Newest first. Pass the answer&#x27;s next value as before to get the following page.</td><td class="lv">analytics:read</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/analytics/host-health?sample=20&amp;from=-1h</code></td><td><b>Host health</b> How the most recent requests of each host went: sampled (how many were looked at), down (answered 502 or 504), errors_5xx and the time of the last one. The web interface shows a host as failing when more than half are down, and as down above 95%.</td><td class="lv">analytics:read</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/analytics/ingest</code></td><td><b>Ingest health</b> How many log lines arrived, were stored or were lost.</td><td class="lv">analytics:read</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/graphql</code></td><td><b>GraphQL query</b> Several questions in one request. The schema is at /api/graphql/schema.</td><td class="lv">analytics:read</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/graphql/schema</code></td><td><b>GraphQL schema</b> </td><td class="lv">analytics:read</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/metrics</code></td><td><b>Prometheus metrics</b> For a Prometheus scrape job, with a read-only token.</td><td class="lv">analytics:read</td></tr>
 </tbody></table></div></section>
 <section class="group" id="cluster"><h3>Cluster</h3>
 <p class="gdesc">Several servers with one shared configuration.</p>
 <div class="tablewrap"><table><thead><tr><th>Request</th><th>What it does</th><th>Needs</th></tr></thead><tbody>
 <tr><td class="ep"><span class="m get">GET</span><code>/api/v1/cluster</code></td><td><b>Status</b> The nodes and whether their configurations agree.</td><td class="lv">any account</td></tr>
-<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/cluster</code></td><td><b>Create a cluster</b> Makes this server the first node. url is the address other nodes reach it at.</td><td class="lv">administrator</td></tr>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/cluster/token</code></td><td><b>Get a join token</b> Hand it to the server that should join. Treat it like a password.</td><td class="lv">administrator</td></tr>
-<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/cluster/join</code></td><td><b>Join a cluster</b> Run on the joining server. Its own configuration is replaced by the cluster&#x27;s, which replace_configuration has to acknowledge.</td><td class="lv">administrator</td></tr>
-<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/cluster/sync</code></td><td><b>Synchronize now</b></td><td class="lv">write</td></tr>
-<tr><td class="ep"><span class="m put">PUT</span><code>/api/v1/cluster/certificate-node</code></td><td><b>Choose the node that issues certificates</b></td><td class="lv">administrator</td></tr>
-<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/cluster/nodes/{node_id}</code></td><td><b>Remove a node</b></td><td class="lv">administrator</td></tr>
-<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/cluster/leave</code></td><td><b>Leave the cluster</b> Run on the node that leaves. It keeps a copy of the configuration.</td><td class="lv">administrator</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/cluster</code></td><td><b>Create a cluster</b> Makes this server the first node. url is the address other nodes reach it at.</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/cluster/token</code></td><td><b>Get a join token</b> Hand it to the server that should join. Treat it like a password.</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/cluster/join</code></td><td><b>Join a cluster</b> Run on the joining server. Its own configuration is replaced by the cluster&#x27;s, which replace_configuration has to acknowledge.</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/cluster/sync</code></td><td><b>Synchronize now</b> </td><td class="lv">nginx:write</td></tr>
+<tr><td class="ep"><span class="m put">PUT</span><code>/api/v1/cluster/certificate-node</code></td><td><b>Choose the node that issues certificates</b> </td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/cluster/nodes/{node_id}</code></td><td><b>Remove a node</b> </td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/cluster/leave</code></td><td><b>Leave the cluster</b> Run on the node that leaves. It keeps a copy of the configuration.</td><td class="lv">admin</td></tr>
+</tbody></table></div></section>
+<section class="group" id="bot-protection"><h3>Bot protection</h3>
+<p class="gdesc">The parts of bot protection that belong to the server: the state of its lists and the bans. The rules are part of each proxy host (options.bots).</p>
+<div class="tablewrap"><table><thead><tr><th>Request</th><th>What it does</th><th>Needs</th></tr></thead><tbody>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/bots/status</code></td><td><b>Status</b> Crawler networks (per operator, with the last download and any problem), the country data, and how many addresses are banned.</td><td class="lv">bots:read</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/bots/bans</code></td><td><b>List bans</b> Newest first, with the reason (probe, not_found, limited, manual), the host that caused it, and until when.</td><td class="lv">bots:read</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/bots/bans</code></td><td><b>Ban an address</b> Administrators only. Hosts with automatic bans refuse the address. Trusted proxies, verified crawlers and the server itself cannot be banned (409).</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/bots/bans/203.0.113.7</code></td><td><b>Lift a ban</b> Administrators only.</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/bots/bans</code></td><td><b>Lift all bans</b> Administrators only.</td><td class="lv">admin</td></tr>
+</tbody></table></div></section>
+<section class="group" id="oauth-and-single-sign-on"><h3>OAuth and single sign-on</h3>
+<p class="gdesc">ngmym as an OAuth 2.0 server and OpenID Connect provider, and sign-in through identity providers. Applications need PKCE (S256) for the authorization code flow; access tokens are JWTs valid 15 minutes.</p>
+<div class="tablewrap"><table><thead><tr><th>Request</th><th>What it does</th><th>Needs</th></tr></thead><tbody>
+<tr><td class="ep"><span class="m get">GET</span><code>/.well-known/openid-configuration</code></td><td><b>Discovery</b> The OAuth and OpenID Connect metadata: endpoints, scopes, methods. Also at /.well-known/oauth-authorization-server.</td><td class="lv">none</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/oauth/jwks</code></td><td><b>Signing keys</b> The public key that signs access tokens and id_tokens (ES256).</td><td class="lv">none</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/oauth/scopes</code></td><td><b>Scopes</b> Every scope with what it allows, and the ones your account has (mine).</td><td class="lv">any account</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/oauth/clients</code></td><td><b>List applications</b> Administrators only. dynamic marks clients that registered themselves through the MCP address.</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/oauth/clients</code></td><td><b>Register an application</b> Administrators only. confidential true gives it a client secret, shown once in this answer. grants: authorization_code (for a user, with PKCE) and/or client_credentials (for itself; confidential only). redirect_uris match exactly. domains limits its tokens to some domains.</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/oauth/token</code></td><td><b>Token for an application (client credentials)</b> The application signs in with its client ID and secret (HTTP Basic) and gets an access token with the scopes it asks for, at most those it was given. Send it as Authorization: Bearer.</td><td class="lv">client credentials</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/oauth/revoke</code></td><td><b>Revoke a refresh token</b> RFC 7009. Ends the refresh token and every token that came from it. Unknown tokens are not an error.</td><td class="lv">client credentials</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/oauth/userinfo</code></td><td><b>User info</b> With an access token that has the openid scope: the user&#x27;s id, and name and email for the profile and email scopes.</td><td class="lv">access token (openid)</td></tr>
+<tr><td class="ep"><span class="m put">PUT</span><code>/api/v1/oauth/clients/{client_ref}</code></td><td><b>Change an application</b> Administrators only. Narrower rights apply at once: its refresh tokens and consents are dropped. enabled false ends its tokens.</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/oauth/clients/{client_ref}/secret</code></td><td><b>New client secret</b> Administrators only. The old secret stops working at once; the new one is shown once.</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/oauth/clients/{client_ref}</code></td><td><b>Delete an application</b> Administrators only. Its tokens stop working at once.</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/oauth/consents</code></td><td><b>Your authorized applications</b> Applications you allowed, with the scopes.</td><td class="lv">any account</td></tr>
+<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/oauth/consents/{client_id}</code></td><td><b>Withdraw an application</b> From a signed-in session. Ends its refresh tokens; it has to ask again.</td><td class="lv">any account</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/auth/providers</code></td><td><b>Identity providers</b> Administrators only. Client secrets are never returned (has_secret says whether one is set). callback is the address to register at the provider.</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m put">PUT</span><code>/api/v1/auth/providers</code></td><td><b>Set identity providers</b> Administrators only. Replaces the list. Leave client_secret out to keep the one stored. A first sign-in creates an account without roles.</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/auth/providers/public</code></td><td><b>Sign-in options</b> The enabled providers, as the sign-in page shows them. No sign-in needed.</td><td class="lv">none</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/auth/identities</code></td><td><b>Your sign-in methods</b> Your linked provider accounts, and whether you have a password.</td><td class="lv">any account</td></tr>
+<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/auth/identities/{identity_id}</code></td><td><b>Unlink a provider account</b> From a signed-in session. Refused (409) for the only way into an account without a password.</td><td class="lv">any account</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/identities</code></td><td><b>All linked accounts</b> Administrators only.</td><td class="lv">admin</td></tr>
+</tbody></table></div></section>
+<section class="group" id="mcp-service"><h3>MCP service</h3>
+<p class="gdesc">The MCP server for AI assistants, published at its own name. Clients register themselves there (POST /oauth/register at that name) and people sign in with OAuth. Administrators only.</p>
+<div class="tablewrap"><table><thead><tr><th>Request</th><th>What it does</th><th>Needs</th></tr></thead><tbody>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/mcp</code></td><td><b>MCP service</b> Its settings, the address for clients, whether its process runs, and how many clients registered.</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m put">PUT</span><code>/api/v1/mcp</code></td><td><b>Change the MCP service</b> enabled publishes it at fqdn and port with the certificate; access_list_id limits who may reach it (null: any address, which cloud assistants need). The answer carries the result of the apply.</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/mcp/restart</code></td><td><b>Restart the MCP service</b> </td><td class="lv">admin</td></tr>
 </tbody></table></div></section>
 <section class="group" id="account-and-administration"><h3>Account and administration</h3>
 <div class="tablewrap"><table><thead><tr><th>Request</th><th>What it does</th><th>Needs</th></tr></thead><tbody>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/settings</code></td><td><b>Settings</b></td><td class="lv">any account</td></tr>
-<tr><td class="ep"><span class="m put">PUT</span><code>/api/v1/settings</code></td><td><b>Change analytics retention</b> Administrators only.</td><td class="lv">administrator</td></tr>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/admin-site</code></td><td><b>Admin interface</b> Where the admin interface is served and who may reach it.</td><td class="lv">read</td></tr>
-<tr><td class="ep"><span class="m put">PUT</span><code>/api/v1/admin-site</code></td><td><b>Change the admin interface</b> Administrators only. open true lets any address in; otherwise access_list_id names the access list whose addresses may (null: private networks). A change that would shut out your own address is refused.</td><td class="lv">administrator</td></tr>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/tokens</code></td><td><b>List API tokens</b></td><td class="lv">any account</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/settings</code></td><td><b>Settings</b> </td><td class="lv">any account</td></tr>
+<tr><td class="ep"><span class="m put">PUT</span><code>/api/v1/settings</code></td><td><b>Change analytics retention</b> Administrators only.</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/admin-site</code></td><td><b>Admin interface</b> Where the admin interface is served and who may reach it.</td><td class="lv">nginx:read</td></tr>
+<tr><td class="ep"><span class="m put">PUT</span><code>/api/v1/admin-site</code></td><td><b>Change the admin interface</b> Administrators only. open true lets any address in; otherwise access_list_id names the access list whose addresses may (null: private networks). A change that would shut out your own address is refused.</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/tokens</code></td><td><b>List API tokens</b> </td><td class="lv">any account</td></tr>
 <tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/tokens/{token_id}</code></td><td><b>Delete an API token</b> Take the id from the list.</td><td class="lv">any account</td></tr>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/users</code></td><td><b>List users</b> Administrators only.</td><td class="lv">administrator</td></tr>
-<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/users</code></td><td><b>Add a user</b> roles: config_read, config_write, analytics. scope limits the account to domains; leave it empty for everything.</td><td class="lv">administrator</td></tr>
-<tr><td class="ep"><span class="m put">PUT</span><code>/api/v1/users/{user_id}</code></td><td><b>Change a user</b> disabled true also ends the account&#x27;s sessions and tokens.</td><td class="lv">administrator</td></tr>
-<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/users/{user_id}</code></td><td><b>Delete a user</b></td><td class="lv">administrator</td></tr>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/system/update</code></td><td><b>Software: installed and on offer</b> The installed version, whether this server can be upgraded from the web, and how the last upgrade went. With <code>check=1</code> it also asks GitHub what is on offer.</td><td class="lv">administrator</td></tr>
-<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/system/update</code></td><td><b>Software: upgrade</b> Starts an upgrade to the newest build of a channel, <code>stable</code> or <code>edge</code>. Answers at once; ngmym restarts a few seconds later.</td><td class="lv">administrator</td></tr>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/audit</code></td><td><b>Activity log</b> Every change made through ngmym, newest first. Administrators only.</td><td class="lv">administrator</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/users</code></td><td><b>List users</b> Administrators only.</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/users</code></td><td><b>Add a user</b> roles: config_read, config_write, analytics, mcp (use the MCP service). scope limits the account to domains; leave it empty for everything.</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m put">PUT</span><code>/api/v1/users/{user_id}</code></td><td><b>Change a user</b> disabled true also ends the account&#x27;s sessions and tokens.</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/users/{user_id}</code></td><td><b>Delete a user</b> </td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/system/update?check=1</code></td><td><b>Software: installed and on offer</b> The installed version, whether this server can be upgraded from the web, and how the last upgrade went. With check=1 it also asks GitHub what is on offer (remembered for an hour; check=now asks again). Administrators only.</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/system/update</code></td><td><b>Software: upgrade</b> Starts an upgrade to the newest build of a channel, stable or edge (stable only for installations made with apt, which are upgraded through apt, nginx included). Answers at once; ngmym restarts a few seconds later.</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/audit</code></td><td><b>Activity log</b> Every change made through ngmym, newest first. Administrators only.</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/system/log?level=warn&amp;limit=200</code></td><td><b>Service log</b> Administrators only. ngmym&#x27;s own recent log (the last 5,000 lines), separate from the nginx log files. level, source (ngmym or mcp), q (text), after (only newer lines, to follow), limit (1 to 5000). Secret-looking values are never kept.</td><td class="lv">admin</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/system/log?format=text&amp;limit=5000</code></td><td><b>Service log as text</b> The same lines as plain text, for saving.</td><td class="lv">admin</td></tr>
 </tbody></table></div></section>
 <section class="group" id="browser-sessions"><h3>Browser sessions</h3>
 <p class="gdesc">What the web interface uses instead of a token: a session cookie. Every request that changes something must then carry the header X-Requested-With (any value). Scripts should use a token.</p>
 <div class="tablewrap"><table><thead><tr><th>Request</th><th>What it does</th><th>Needs</th></tr></thead><tbody>
 <tr><td class="ep"><span class="m post">POST</span><code>/api/v1/auth/login</code></td><td><b>Sign in</b> Sets the session cookie.</td><td class="lv">none</td></tr>
-<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/tokens</code></td><td><b>Create an API token</b> Only possible from a signed-in session, not with another token. The token is shown once, in this answer. scopes is read or write.</td><td class="lv">any account</td></tr>
-<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/auth/password</code></td><td><b>Change your password</b></td><td class="lv">any account</td></tr>
-<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/auth/logout</code></td><td><b>Sign out</b></td><td class="lv">any account</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/tokens</code></td><td><b>Create an API token</b> Only possible from a signed-in session, not with another token. The token is shown once, in this answer. scopes is a space-separated list (see Scopes), at most what your roles allow; &quot;read&quot; (everything you can see) and &quot;write&quot; (everything you can do) still work. domains limits the token to some domains.</td><td class="lv">any account</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/auth/password</code></td><td><b>Change your password</b> </td><td class="lv">any account</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/auth/logout</code></td><td><b>Sign out</b> </td><td class="lv">any account</td></tr>
 </tbody></table></div></section>
 </section>
+<!-- reference:end -->
 
 </main>
 

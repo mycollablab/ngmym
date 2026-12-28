@@ -533,7 +533,7 @@
     {#if list.length}
       <div class="table-wrap">
         <table>
-          <thead><tr><th>{title}</th><th class="right">Visitors</th><th class="right">{perRequest ? 'Requests' : 'Views'}</th></tr></thead>
+          <thead><tr><th class="keyhead" title={title}>{title}</th><th class="right nowrap">Visitors</th><th class="right nowrap">{perRequest ? 'Requests' : 'Views'}</th></tr></thead>
           <tbody>
             {#each list as row (row.key)}
               <tr>
@@ -563,7 +563,7 @@
     {#if rows.length}
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Page</th><th class="right">Visits</th><th class="right">{entry ? 'Bounce' : 'Pages'}</th></tr></thead>
+          <thead><tr><th>Page</th><th class="right nowrap">Visits</th><th class="right nowrap">{entry ? 'Bounce' : 'Pages'}</th></tr></thead>
           <tbody>
             {#each rows as row (row.key)}
               <tr>
@@ -652,7 +652,8 @@
   .stackbar { display: flex; gap: 2px; height: 14px; margin-bottom: 12px; }
   .stackbar > div { min-width: 3px; border-radius: 3px; }
   table.plain td { padding: 6px 0; }
-  .keycell { position: relative; max-width: 0; width: 60%; }
+  .keycell { position: relative; max-width: 0; width: 100%; }
+  .keyhead { max-width: 0; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .keycell .bar { position: absolute; left: 8px; top: 5px; bottom: 5px; background: color-mix(in srgb, var(--series-1) 16%, transparent); border-radius: 0 4px 4px 0; pointer-events: none; }
   .share { font-weight: 650; }
   tr.picked > td { background: var(--accent-soft); }

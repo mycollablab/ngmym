@@ -5,7 +5,10 @@ binaries are attached to each release.
 
 ## Unreleased
 
-Nothing yet.
+- Analytics: in the "Stopped by bot protection" panel, long reasons no longer
+  push the request counts out of view.
+- The project site, README, API page and Postman collection cover bot
+  protection, sign-in and OAuth, scopes, the MCP service and the service log.
 
 ## v0.1.11
 

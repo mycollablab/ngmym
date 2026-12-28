@@ -6,7 +6,7 @@
 <title>ngmym: manage nginx and see its traffic</title>
 <meta name="description" content="ngmym manages an nginx reverse proxy from a web interface and shows what its traffic looks like. One binary, runs next to the nginx you already have.">
 <meta property="og:title" content="ngmym: manage nginx and see its traffic">
-<meta property="og:description" content="Proxy hosts, certificates, access lists and traffic analytics for nginx, in one binary.">
+<meta property="og:description" content="Proxy hosts, certificates, bot protection, single sign-on and traffic analytics for nginx, in one binary.">
 <meta property="og:image" content="https://mycollablab.github.io/ngmym/img/analytics.png">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f7f5a'/%3E%3Ctext x='16' y='22' font-family='system-ui,sans-serif' font-size='17' font-weight='800' text-anchor='middle' fill='white'%3EN%3C/text%3E%3C/svg%3E">
@@ -64,7 +64,7 @@
         <li>Redirection hosts and 404 hosts for domains that should point elsewhere or nowhere</li>
       </ul>
     </div>
-    <figure class="shot"><a href="img/hosts.png"><img loading="lazy" src="img/hosts.png" width="2880" height="1800" alt="The proxy hosts list with eight hosts: a live state for each (up, failing or down), their backends, certificates, access lists and state."></a></figure>
+    <figure class="shot"><a href="img/hosts.png"><img loading="lazy" src="img/hosts.png" width="2880" height="1800" alt="The proxy hosts list with eight hosts: a live state for each (up, failing or down), where each forwards to, its certificate, access list and state."></a></figure>
   </article>
 
   <article class="feature flip">
@@ -78,7 +78,7 @@
         <li>Cache time and purge</li>
       </ul>
     </div>
-    <figure class="shot"><a href="img/host-edit.png"><img loading="lazy" src="img/host-edit.png" width="2880" height="1800" alt="Editing a proxy host: domains, backend, certificate, access list, and switches for WebSocket, caching and analytics."></a></figure>
+    <figure class="shot"><a href="img/host-edit.png"><img loading="lazy" src="img/host-edit.png" width="2880" height="1800" alt="Editing a proxy host: domains, backends, certificate, access list, and switches for WebSocket, caching and analytics."></a></figure>
   </article>
 
   <article class="feature">
@@ -103,35 +103,79 @@
         <li>Each proxy host's share of the traffic</li>
         <li>Requests, error rate and response time percentiles over time</li>
         <li>Status codes, top paths, clients and hosts</li>
+        <li>Visitors: countries, devices, browsers, languages, referrers, entry and exit pages</li>
+        <li>People and bots apart, and why bot protection stopped each request</li>
         <li>The raw request log, filtered by host, status and path</li>
         <li>GraphQL for your own queries, Prometheus metrics for monitoring</li>
       </ul>
       <p class="small">Analytics need a CPU with AVX. On chips without it, a lite build manages nginx without the analytics pages.</p>
     </div>
-    <figure class="shot"><a href="img/requests.png"><img loading="lazy" src="img/requests.png" width="2880" height="1800" alt="The request log: time, status, method, host and path, client address, time taken and size for each request."></a></figure>
+    <figure class="shot"><a href="img/visitors.png"><img loading="lazy" src="img/visitors.png" width="2880" height="1800" alt="Visitor panels on the analytics page: languages, entry and exit pages, bots and scripts by name, and the requests bot protection stopped, by reason."></a></figure>
   </article>
 
   <article class="feature">
     <div class="text">
+      <h3>Bot protection</h3>
+      <p>Turn it on per proxy host and nginx does the work: no extra service in the request path. Every stopped request shows up in analytics with its reason.</p>
+      <ul>
+        <li>Block, limit or allow bots by type: AI crawlers, SEO crawlers, scanners, scripts, requests with no User-Agent</li>
+        <li>Fake Googlebots and other impostors caught by the networks real crawlers use</li>
+        <li>Probe paths such as /.env and /wp-login.php dropped</li>
+        <li>Automatic bans for addresses that keep misbehaving, a robots.txt that asks crawlers to stay away</li>
+        <li>Optional browser challenge and country rules</li>
+      </ul>
+    </div>
+    <figure class="shot"><a href="img/bot-protection.png"><img loading="lazy" src="img/bot-protection.png" width="2880" height="1800" alt="The bot protection section of a proxy host: an action for each type of bot, a rate for limited bots, robots.txt, checks for fake crawlers and probe paths, and automatic bans."></a></figure>
+  </article>
+
+  <article class="feature flip">
+    <div class="text">
       <h3>Access control</h3>
       <p>An access list restricts a host by visitor address, by login, or both. One list can guard many hosts.</p>
       <ul>
-        <li>The admin interface itself answers private networks only, unless you open it</li>
+        <li>The admin interface answers private networks only unless you open it, and always gets the strictest protection</li>
         <li>Users with roles, limited to the domains they look after</li>
-        <li>API tokens for automation, and an activity log of every change</li>
+        <li>API tokens limited to scopes, and an activity log of every change</li>
       </ul>
     </div>
     <figure class="shot"><a href="img/access-lists.png"><img loading="lazy" src="img/access-lists.png" width="2880" height="1800" alt="Access lists: one that allows office networks, one that asks for a login."></a></figure>
   </article>
 
+  <article class="feature">
+    <div class="text">
+      <h3>Single sign-on and OAuth</h3>
+      <p>People sign in with the account they already have, and programs get exactly the access you grant them.</p>
+      <ul>
+        <li>Sign in through any OpenID Connect provider: Entra ID, Okta, Google, Keycloak, Authentik; local passwords still work</li>
+        <li>ngmym is an OAuth 2.0 and OpenID Connect server for your own applications and scripts</li>
+        <li>Scopes per area, read or write: hosts, certificates, nginx, bots, analytics, admin, MCP</li>
+        <li>A token never gets more than its user's roles allow</li>
+      </ul>
+    </div>
+    <figure class="shot"><a href="img/oauth.png"><img loading="lazy" src="img/oauth.png" width="2880" height="1800" alt="The sign-in and OAuth page: an identity provider named Corp SSO, and two registered applications with their type and scopes."></a></figure>
+  </article>
+
   <article class="feature flip">
+    <div class="text">
+      <h3>An MCP service for AI assistants</h3>
+      <p>Connect Claude, ChatGPT or an IDE to ngmym. The MCP service runs as its own process on its own address, with its own sign-in and access list.</p>
+      <ul>
+        <li>Two tools: config reads, creates and changes proxy hosts and turns them off, but never deletes; analytics queries traffic through GraphQL</li>
+        <li>Large results come back as short-lived download links, not pages of tokens</li>
+        <li>Clients register themselves and sign in with ngmym's OAuth; only users with the MCP role get in</li>
+      </ul>
+    </div>
+    <figure class="shot"><a href="img/mcp.png"><img loading="lazy" src="img/mcp.png" width="2880" height="1800" alt="The MCP service page: running state, the address to give MCP clients, and its name, port, certificate and access list."></a></figure>
+  </article>
+
+  <article class="feature">
     <div class="text">
       <h3>nginx under control</h3>
       <p>See whether nginx is running and in step with the configuration, and start, stop, restart or reload it. Every change is a numbered generation you can go back to.</p>
       <ul>
         <li>Live connection counts and the tail of the error log</li>
         <li>Configuration history with rollback</li>
-        <li>Log files to download</li>
+        <li>Log files to download, and ngmym's own service log</li>
         <li>Custom error pages for any 4xx or 5xx status</li>
       </ul>
     </div>
@@ -153,7 +197,7 @@
     </div>
     <div>
       <h3>Upgrades from the browser</h3>
-      <p>Settings shows what is installed and what is on offer, and upgrades with one button. The build is verified first, and the old one is put back if anything fails.</p>
+      <p>Settings shows what is installed and what is on offer, and upgrades with one button. The build is verified first, and the old one is put back if anything fails. Installed with apt, it upgrades through apt, nginx included.</p>
     </div>
     <div>
       <h3>An API for everything</h3>

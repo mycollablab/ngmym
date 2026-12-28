@@ -24,6 +24,8 @@ All of them show sample data.
 |---|---|
 | [![Proxy hosts](site/img/hosts.png)](site/img/hosts.png) Proxy hosts | [![Editing a proxy host](site/img/host-edit.png)](site/img/host-edit.png) Editing a host |
 | [![Certificates](site/img/certificates.png)](site/img/certificates.png) Certificates | [![Request log](site/img/requests.png)](site/img/requests.png) Request log |
+| [![Bot protection](site/img/bot-protection.png)](site/img/bot-protection.png) Bot protection | [![Visitors and stopped bots](site/img/visitors.png)](site/img/visitors.png) Visitors and stopped bots |
+| [![Sign-in and OAuth](site/img/oauth.png)](site/img/oauth.png) Sign-in and OAuth | [![MCP service](site/img/mcp.png)](site/img/mcp.png) MCP service |
 
 **Status:** working and tested end to end, but young: it has been run on
 Ubuntu 24.04 with nginx 1.24 (on x86-64 with and without AVX) and has not
@@ -165,11 +167,18 @@ sets up. To build from source, see [Building](#building).
   free IP database, countries, cities and networks.
 - **nginx control:** live status, start, stop, restart, reload, log download,
   and a history of configuration changes with rollback.
+- **Service log:** ngmym's own recent log in the interface and the API,
+  filterable by level and source (the MCP service included).
+- **The admin interface protected like a site:** HTTPS only, limited to
+  private networks by default, with fixed bot blocking, rate limits on
+  sign-in and a read-only entry on the Proxy hosts page that lists all of it.
 - **Import** from Nginx Proxy Manager.
 - **Clustering:** several servers with one shared configuration, synchronized
   through the API; analytics per node or combined.
 - **APIs:** REST for everything, GraphQL for analytics, Prometheus metrics,
   with scoped tokens and OAuth 2.0.
+- **Upgrades from the browser**, also for installations made with apt (then
+  through apt, together with nginx).
 - **Single sign-on** through any OpenID Connect provider, and ngmym as an
   OAuth 2.0 / OpenID Connect provider for other applications.
 - **MCP service** for AI assistants: proxy hosts and analytics as two tools,
@@ -437,7 +446,7 @@ to import (set its `base_url` and `token` variables).
 
 ## Users, roles and scopes
 
-An administrator can do everything. Other users are given any of three roles
+An administrator can do everything. Other users are given any of these roles
 under Settings, Users:
 
 | Role | Allows |
@@ -445,6 +454,10 @@ under Settings, Users:
 | View configuration | See hosts, certificates, access lists |
 | Change configuration | Create and edit them (includes viewing) |
 | View analytics | The dashboard, the request log, the analytics APIs |
+| Use the MCP service | Connect AI assistants (within the roles above) |
+
+A role grants the matching [scopes](#api); tokens and OAuth applications
+never get more than their user's roles allow.
 
 Each user's roles apply to **all domains** or only to a list such as
 `app.example.com` or `*.team.example.com`. A limited user sees and changes
@@ -453,7 +466,39 @@ hosts only. Things that belong to no single domain (streams, access lists,
 rollbacks, metrics) need "all domains"; nginx itself, users, raw nginx
 configuration and error pages stay with administrators.
 
-From the command line: `ngmym user add --email a@b.c --roles config_write,analytics --scope '*.team.example.com'`.
+From the command line: `ngmym user add --email a@b.c --roles config_write,analytics --scope '*.team.example.com'`
+(roles: `config_read`, `config_write`, `analytics`, `mcp`).
+
+## Bot protection
+
+Each proxy host has a "Show bot protection" section in its editor. Every
+rule is off until turned on, and nginx enforces all of them:
+
+- **Bots by type:** no User-Agent, vulnerability scanners, AI crawlers, SEO
+  crawlers, search engines, link previews, scripts and HTTP libraries, other
+  bots. Each can be allowed, rate limited or blocked, optionally with a
+  matching robots.txt.
+- **Fake crawlers:** a request that claims to be Google, Bing, Apple,
+  DuckDuckGo, OpenAI or Perplexity from outside the networks they publish is
+  blocked. The lists are downloaded daily; a crawler whose list could not be
+  loaded is not checked, so a failed download never blocks the real one.
+- **Probe paths** such as `/.env`, `/.git/` and `/wp-login.php` are dropped.
+  Leave this off for a WordPress or PHP site that really has them.
+- **Automatic bans** for addresses that probe, or collect many "not found"
+  or "too many requests" answers. Trusted proxies, verified crawlers and the
+  server itself are never banned. Needs analytics; each node of a cluster
+  bans on its own.
+- **Country rules:** let only some countries in, or keep some out, from the
+  visitor analytics' IP database. Without a database the rule lets everyone
+  in; private networks and certificate checks always pass.
+- **Browser challenge:** a short puzzle in the browser (about a second on a
+  phone) on every page or on chosen paths; nginx then checks the cookie
+  itself. Visitors without JavaScript and API clients cannot pass it.
+
+The Bot protection page shows the hosts that use it, the bans (lift them, or
+ban an address by hand), the crawler lists and the country data. The
+dashboard's "Stopped by bot protection" panel shows why requests were
+stopped (GraphQL dimension `BLOCKED`).
 
 ## OAuth and single sign-on
 
@@ -757,6 +802,21 @@ and `POST /api/v1/proxy-hosts/{id}/purge-cache`.
   rest.
 - Error pages are served with a policy that blocks scripts and outside
   resources: style them inline.
+- The admin interface's server block has fixed, strictest protection: bot
+  types with no business there are refused, probe paths dropped, banned
+  addresses refused, sign-in, setup and token requests limited to 10 a minute
+  per address, unusual methods refused, the nginx version hidden. The Proxy
+  hosts page lists all of it.
+- OAuth: PKCE is required; a redirect URI must match a registered one
+  exactly before ngmym ever redirects; access tokens live 15 minutes;
+  refresh tokens rotate, and a reused one ends its whole chain. An existing
+  account is never taken over by its email address at an identity provider.
+- MCP: tokens for the MCP address only reach proxy hosts and analytics and
+  never delete, even when used outside MCP; using it needs the mcp role.
+  Analytics download links work without signing in for their 10 minutes:
+  they are long and random, but treat them like the data they hold.
+- The service log never keeps values of fields that look like secrets
+  (tokens, passwords, keys).
 
 ## Known limits
 
