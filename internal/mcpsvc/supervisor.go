@@ -7,7 +7,9 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -170,13 +172,47 @@ func exitedOrNil(ch chan error, cmd *exec.Cmd) chan error {
 	return ch
 }
 
-// relay copies the child's log lines into ngmym's log.
+// relay copies the child's log lines into ngmym's log, with source=mcp and
+// the child's own level and message (it logs in slog's text format).
 func (s *Supervisor) relay(r io.Reader) {
 	sc := bufio.NewScanner(r)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
-		if line != "" {
-			s.Log.Info("mcp: " + line)
+		if line == "" {
+			continue
 		}
+		level, msg, rest := parseLine(line)
+		args := []any{"source", "mcp"}
+		if rest != "" {
+			args = append(args, "detail", rest)
+		}
+		s.Log.Log(context.Background(), level, msg, args...)
 	}
+}
+
+var (
+	levelRE = regexp.MustCompile(`\blevel=(DEBUG|INFO|WARN|ERROR)\b`)
+	msgRE   = regexp.MustCompile(`\bmsg=("(?:[^"\\]|\\.)*"|\S+)`)
+	timeRE  = regexp.MustCompile(`^time=\S+\s*`)
+)
+
+// parseLine splits a slog text line; anything else is an INFO message.
+func parseLine(line string) (slog.Level, string, string) {
+	level := slog.LevelInfo
+	if m := levelRE.FindStringSubmatch(line); m != nil {
+		level.UnmarshalText([]byte(m[1]))
+	}
+	m := msgRE.FindStringSubmatchIndex(line)
+	if m == nil {
+		return level, line, ""
+	}
+	msg := line[m[2]:m[3]]
+	if uq, err := strconv.Unquote(msg); err == nil {
+		msg = uq
+	}
+	rest := strings.TrimSpace(line[m[1]:])
+	if levelRE.MatchString(rest) || timeRE.MatchString(rest) {
+		rest = ""
+	}
+	return level, msg, rest
 }

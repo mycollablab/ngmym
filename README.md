@@ -420,6 +420,10 @@ examples, and there is a [Postman collection](site/ngmym.postman_collection.json
 to import (set its `base_url` and `token` variables).
 
 - REST: `/api/v1/...` for configuration, `/api/analytics/...` for analytics.
+- Logs (administrators): `GET /api/v1/system/log` is ngmym's own recent log
+  (JSON; `level`, `source` such as `mcp`, `q`, `after` to follow, `limit`,
+  `format=text`); `GET /api/v1/nginx/logs` lists nginx's log files and
+  `GET /api/v1/nginx/logs/{name}?tail=<bytes>` downloads one.
 - GraphQL (analytics): `POST /api/graphql`; schema at `/api/graphql/schema`.
 - Prometheus: `/metrics`, with a read-only token:
 

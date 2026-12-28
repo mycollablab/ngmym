@@ -31,6 +31,7 @@ import (
 	"github.com/mycollablab/ngmym/internal/config"
 	"github.com/mycollablab/ngmym/internal/enrich"
 	"github.com/mycollablab/ngmym/internal/ingest"
+	"github.com/mycollablab/ngmym/internal/logbuf"
 	"github.com/mycollablab/ngmym/internal/mcpsvc"
 	"github.com/mycollablab/ngmym/internal/nginx"
 	"github.com/mycollablab/ngmym/internal/secrets"
@@ -43,7 +44,8 @@ const shutdownDeadline = 20 * time.Second
 
 // Run starts everything and blocks until ctx is cancelled or a component
 // fails. Each startup step fails fast with a clear message.
-func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logger) error {
+// serviceLog keeps the recent lines of log for the API; it may be nil.
+func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logger, serviceLog *logbuf.Buffer) error {
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return fmt.Errorf("data dir: %w", err)
 	}
@@ -290,6 +292,7 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 			Bots:           botMgr,
 			Box:            box,
 			MCP:            mcpSup,
+			ServiceLog:     serviceLog,
 			WriterStats:    writerStats,
 			IngestStats:    ingestStats,
 			Retention:      retention,

@@ -289,6 +289,7 @@ type authzCode struct {
 // RFC 6749 4.1.2.1 describes, once the redirect URI is known to be the
 // client's own.
 func (s *server) authorizeError(w http.ResponseWriter, r *http.Request, redirect, state, code, desc string) {
+	s.Log.Warn("OAuth authorization refused", "client", r.URL.Query().Get("client_id"), "error", code, "reason", desc)
 	u, _ := url.Parse(redirect)
 	q := u.Query()
 	q.Set("error", code)
@@ -313,6 +314,7 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	c, err := s.Store.OAuthClient(r.Context(), q.Get("client_id"))
 	if err != nil || !c.Enabled || !c.HasGrant("authorization_code") {
+		s.Log.Warn("OAuth authorization refused", "client", q.Get("client_id"), "reason", "unknown or disabled client")
 		http.Error(w, "unknown or disabled client, or it may not use the authorization code flow", http.StatusBadRequest)
 		return
 	}
@@ -321,6 +323,7 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request) {
 		redirect = c.RedirectURIs[0]
 	}
 	if !slices.Contains(c.RedirectURIs, redirect) {
+		s.Log.Warn("OAuth authorization refused", "client", c.ClientID, "reason", "redirect_uri not registered", "redirect_uri", redirect)
 		// Never redirect to an address the client did not register.
 		http.Error(w, "redirect_uri is not registered for this client", http.StatusBadRequest)
 		return
@@ -786,6 +789,8 @@ var MCPScopes = []string{ScopeAnalyticsRead, ScopeHostsRead, ScopeHostsWrite, Sc
 // for MCP (see identity.mcp).
 func (s *server) register(w http.ResponseWriter, r *http.Request) {
 	fail := func(status int, code, desc string) {
+		// Logged so a client that cannot connect can be diagnosed (service log).
+		s.Log.Warn("MCP client registration refused", "error", code, "reason", desc, "ip", clientIP(r), "user_agent", r.UserAgent())
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, status, map[string]string{"error": code, "error_description": desc})
 	}
