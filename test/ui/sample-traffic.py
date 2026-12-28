@@ -6,6 +6,10 @@
 Covers the last `hours` (default 6) for proxy hosts with ids 1 to 7, with a
 daily-looking curve, a short incident on host 2, and at the very end a few
 requests that leave host 2 "down" and host 4 "failing" in the live column.
+Hosts 1 and 4 use bot protection: a share of their requests is stopped
+(AI crawlers, probe paths, a fake Googlebot, banned addresses), which feeds
+the dashboard's "Stopped by bot protection" panel. Page views carry the
+headers visitor analytics reads (fetch destination, content type, language).
 Addresses are from the documentation ranges; nothing here is real traffic.
 """
 import json, math, random, socket, sys, time
@@ -36,14 +40,28 @@ start = now - span
 sent = 0
 
 
-def send(t, h, status, path, rt, upstream=True, method='GET'):
+langs = ["en-US,en;q=0.9"] * 5 + ["de-DE,de;q=0.9,en;q=0.8"] * 2 + ["fr-FR,fr;q=0.9", "es-ES,es;q=0.9", "nl-NL,nl;q=0.9", "ja-JP,ja;q=0.9"]
+referrers = ["https://www.google.com/"] * 4 + ["https://duckduckgo.com/", "https://news.ycombinator.com/", "https://github.com/", "https://t.co/x"]
+browsers = [a for a in agents if a.startswith("Mozilla/5.0 (") and "bot" not in a.lower()]
+
+
+def send(t, h, status, path, rt, upstream=True, method='GET', blk='', ua=None):
     global sent
+    ua = ua or random.choice(agents)
+    page = method == 'GET' and status == 200 and ua in browsers and '.' not in path.rsplit('/', 1)[-1] and not path.startswith(('/api', '/v1'))
+    ref = "-"
+    if page and random.random() < 0.25:
+        ref = random.choice(referrers)
+    elif random.random() < 0.6:
+        ref = f"https://{hosts[h][0]}/"
     line = {"t": round(t, 3), "h": str(h), "host": hosts[h][0], "ip": random.choices(ips, weights)[0], "m": method, "u": path,
             "p": random.choice(["HTTP/2.0"] * 4 + ["HTTP/1.1", "HTTP/3.0"]), "sch": "https", "s": status,
             "bs": random.randint(300, 90000) if status == 200 else random.randint(150, 900), "bbs": 0, "rl": random.randint(250, 1400),
             "rt": round(rt, 3), "ut": f"{rt * 0.92:.3f}" if upstream else "-", "us": str(status) if upstream else "-",
             "ua_addr": f"10.0.0.{10 + h}:8080" if upstream else "-", "cs": "-", "tls": random.choice(["TLSv1.3"] * 9 + ["TLSv1.2"]),
-            "ref": f"https://{hosts[h][0]}/" if random.random() < 0.6 else "-", "ua": random.choice(agents), "rid": "%032x" % random.getrandbits(128)}
+            "sfd": "document" if page else ("empty" if ua in browsers else "-"), "ct": "text/html; charset=utf-8" if page else "-",
+            "al": random.choice(langs) if ua in browsers else "-", "blk": blk,
+            "ref": ref, "ua": ua, "rid": "%032x" % random.getrandbits(128)}
     msg = ("<190>" + time.strftime("%b %e %H:%M:%S", time.localtime(t)) + " ngmym: " + json.dumps(line, separators=(',', ':'))).encode()
     for _ in range(50):
         try:
@@ -76,6 +94,21 @@ while t < now - 120:
     method = 'POST' if ('login' in path or 'sessions' in path or 'query' in path) and random.random() < 0.7 else \
         random.choices(['GET', 'POST', 'PUT', 'DELETE', 'HEAD'], [80, 10, 4, 2, 4])[0]
     rt = random.lognormvariate(-3.4 if h != 2 else -2.9, 0.8) * (6 if incident else 1)
+    # Hosts 1 and 4 have bot protection: some requests are stopped by nginx.
+    if h in (1, 4) and random.random() < 0.06:
+        kind = random.choices(['ai', 'probe', 'fake', 'banned', 'scanner'], [5, 3, 1, 2, 1])[0]
+        if kind == 'ai':
+            send(t, h, 403, path, 0.0, False, 'GET', 'bot:ai', random.choice(["Mozilla/5.0 (compatible; GPTBot/1.2; +https://openai.com/gptbot)",
+                 "Mozilla/5.0 (compatible; ClaudeBot/1.0; +claudebot@anthropic.com)", "CCBot/2.0 (https://commoncrawl.org/faq/)", "Bytespider"]))
+        elif kind == 'probe':
+            send(t, h, 444, random.choice(['/.env', '/.git/config', '/wp-login.php', '/phpmyadmin/', '/xmlrpc.php']), 0.0, False, 'GET', 'probe', "Mozilla/5.0 zgrab/0.x")
+        elif kind == 'fake':
+            send(t, h, 403, path, 0.0, False, 'GET', 'fake_crawler', "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)")
+        elif kind == 'scanner':
+            send(t, h, 403, path, 0.0, False, 'GET', 'bot:scanner', "sqlmap/1.8")
+        else:
+            send(t, h, 403, path, 0.0, False, 'GET', 'banned')
+        continue
     send(t, h, status, path, rt, status not in (301, 404, 403, 401) or random.random() < 0.5, method)
 
 # The last two minutes decide the live column: host 2 down, host 4 failing, the rest up.

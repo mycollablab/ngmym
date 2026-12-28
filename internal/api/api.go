@@ -79,6 +79,12 @@ type server struct {
 
 // New builds the handler.
 func New(d Deps) http.Handler {
+	s := build(d)
+	return recoverer(d.Log, accessLog(d.Log, securityHeaders(s.notifyCluster(s.mux))))
+}
+
+// build makes the server with every route registered (tests look at its mux).
+func build(d Deps) *server {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
@@ -123,7 +129,7 @@ func New(d Deps) http.Handler {
 		writeError(w, http.StatusNotFound, "not found")
 	}))
 	s.mux.Handle("/", spa(d.UI))
-	return recoverer(d.Log, accessLog(d.Log, securityHeaders(s.notifyCluster(s.mux))))
+	return s
 }
 
 // ---- authentication middleware ----

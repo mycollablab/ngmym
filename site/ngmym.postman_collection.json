@@ -70,6 +70,22 @@
   {
    "key": "node_id",
    "value": ""
+  },
+  {
+   "key": "client_ref",
+   "value": ""
+  },
+  {
+   "key": "client_id",
+   "value": ""
+  },
+  {
+   "key": "client_secret",
+   "value": ""
+  },
+  {
+   "key": "identity_id",
+   "value": ""
   }
  ],
  "item": [
@@ -276,6 +292,51 @@
       "body": {
        "mode": "raw",
        "raw": "{\n  \"domains\": [\n    \"app.example.com\",\n    \"www.app.example.com\"\n  ],\n  \"forward_scheme\": \"http\",\n  \"upstreams\": [\n    {\n      \"host\": \"10.0.0.11\",\n      \"port\": 3000\n    },\n    {\n      \"host\": \"10.0.0.12\",\n      \"port\": 3000,\n      \"backup\": true\n    }\n  ],\n  \"certificate_id\": null,\n  \"access_list_id\": null,\n  \"enabled\": true\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Turn on bot protection",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/proxy-hosts/{{host_id}}",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "proxy-hosts",
+        "{{host_id}}"
+       ]
+      },
+      "description": "Bot protection is part of the host's options (options.bots); send the whole host, as for Update. Every rule is off until set: categories (empty, scanner, ai, seo, search, social, tool, other) take \"block\" or \"limit\"; verify_crawlers blocks fake search engines and AI crawlers; block_probes drops /.env, /wp-login.php and the like; auto_ban needs analytics on; country_mode \"allow\" or \"block\" with countries; challenge \"all\" or \"paths\" with challenge_paths.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"domains\": [\n    \"app.example.com\"\n  ],\n  \"forward_scheme\": \"http\",\n  \"upstreams\": [\n    {\n      \"host\": \"10.0.0.11\",\n      \"port\": 3000\n    }\n  ],\n  \"enabled\": true,\n  \"analytics\": true,\n  \"options\": {\n    \"bots\": {\n      \"categories\": {\n        \"ai\": \"block\",\n        \"seo\": \"limit\",\n        \"scanner\": \"block\",\n        \"empty\": \"block\"\n      },\n      \"limit_per_minute\": 30,\n      \"verify_crawlers\": true,\n      \"block_probes\": true,\n      \"auto_ban\": true,\n      \"ban_minutes\": 60,\n      \"challenge\": \"paths\",\n      \"challenge_paths\": [\n        \"/login\"\n      ]\n    }\n  }\n}",
        "options": {
         "raw": {
          "language": "json"
@@ -2398,6 +2459,50 @@
      ]
     },
     {
+     "name": "Why bot protection stopped requests",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/analytics/top?dim=blocked&limit=20&from=-24h",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "analytics",
+        "top"
+       ],
+       "query": [
+        {
+         "key": "dim",
+         "value": "blocked"
+        },
+        {
+         "key": "limit",
+         "value": "20"
+        },
+        {
+         "key": "from",
+         "value": "-24h"
+        }
+       ]
+      },
+      "description": "The reasons: banned, fake_crawler, country, probe, bot:<category>, challenge. The row with no key is everything that was let through. Filter any other query with blocked=<reason>."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
      "name": "Request log",
      "request": {
       "method": "GET",
@@ -2955,6 +3060,990 @@
    ]
   },
   {
+   "name": "Bot protection",
+   "description": "The parts of bot protection that belong to the server: the state of its lists and the bans. The rules are part of each proxy host (options.bots).",
+   "item": [
+    {
+     "name": "Status",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/bots/status",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "bots",
+        "status"
+       ]
+      },
+      "description": "Crawler networks (per operator, with the last download and any problem), the country data, and how many addresses are banned."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "List bans",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/bots/bans",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "bots",
+        "bans"
+       ]
+      },
+      "description": "Newest first, with the reason (probe, not_found, limited, manual), the host that caused it, and until when."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Ban an address",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/bots/bans",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "bots",
+        "bans"
+       ]
+      },
+      "description": "Administrators only. Hosts with automatic bans refuse the address. Trusted proxies, verified crawlers and the server itself cannot be banned (409).",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"addr\": \"203.0.113.7\",\n  \"minutes\": 120\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Lift a ban",
+     "request": {
+      "method": "DELETE",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/bots/bans/203.0.113.7",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "bots",
+        "bans",
+        "203.0.113.7"
+       ]
+      },
+      "description": "Administrators only."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Lift all bans",
+     "request": {
+      "method": "DELETE",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/bots/bans",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "bots",
+        "bans"
+       ]
+      },
+      "description": "Administrators only."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "OAuth and single sign-on",
+   "description": "ngmym as an OAuth 2.0 server and OpenID Connect provider, and sign-in through identity providers. Applications need PKCE (S256) for the authorization code flow; access tokens are JWTs valid 15 minutes.",
+   "item": [
+    {
+     "name": "Discovery",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/.well-known/openid-configuration",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        ".well-known",
+        "openid-configuration"
+       ]
+      },
+      "description": "The OAuth and OpenID Connect metadata: endpoints, scopes, methods. Also at /.well-known/oauth-authorization-server.",
+      "auth": {
+       "type": "noauth"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Signing keys",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/oauth/jwks",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "oauth",
+        "jwks"
+       ]
+      },
+      "description": "The public key that signs access tokens and id_tokens (ES256).",
+      "auth": {
+       "type": "noauth"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Scopes",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/oauth/scopes",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "oauth",
+        "scopes"
+       ]
+      },
+      "description": "Every scope with what it allows, and the ones your account has (mine)."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "List applications",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/oauth/clients",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "oauth",
+        "clients"
+       ]
+      },
+      "description": "Administrators only. dynamic marks clients that registered themselves through the MCP address."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Register an application",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/oauth/clients",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "oauth",
+        "clients"
+       ]
+      },
+      "description": "Administrators only. confidential true gives it a client secret, shown once in this answer. grants: authorization_code (for a user, with PKCE) and/or client_credentials (for itself; confidential only). redirect_uris match exactly. domains limits its tokens to some domains.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"name\": \"Backup job\",\n  \"confidential\": true,\n  \"grants\": [\n    \"client_credentials\"\n  ],\n  \"scopes\": [\n    \"hosts:read\",\n    \"nginx:read\"\n  ],\n  \"domains\": []\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));",
+         "const j = pm.response.json(); pm.collectionVariables.set('client_ref', j.client.id); pm.collectionVariables.set('client_id', j.client.client_id); if (j.client_secret) pm.collectionVariables.set('client_secret', j.client_secret);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Token for an application (client credentials)",
+     "request": {
+      "method": "POST",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/oauth/token",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "oauth",
+        "token"
+       ]
+      },
+      "description": "The application signs in with its client ID and secret (HTTP Basic) and gets an access token with the scopes it asks for, at most those it was given. Send it as Authorization: Bearer.",
+      "body": {
+       "mode": "urlencoded",
+       "urlencoded": [
+        {
+         "key": "grant_type",
+         "value": "client_credentials"
+        },
+        {
+         "key": "scope",
+         "value": "hosts:read"
+        }
+       ]
+      },
+      "auth": {
+       "type": "basic",
+       "basic": [
+        {
+         "key": "username",
+         "value": "{{client_id}}",
+         "type": "string"
+        },
+        {
+         "key": "password",
+         "value": "{{client_secret}}",
+         "type": "string"
+        }
+       ]
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Revoke a refresh token",
+     "request": {
+      "method": "POST",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/oauth/revoke",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "oauth",
+        "revoke"
+       ]
+      },
+      "description": "RFC 7009. Ends the refresh token and every token that came from it. Unknown tokens are not an error.",
+      "body": {
+       "mode": "urlencoded",
+       "urlencoded": [
+        {
+         "key": "token",
+         "value": "ngmym_rt_..."
+        }
+       ]
+      },
+      "auth": {
+       "type": "basic",
+       "basic": [
+        {
+         "key": "username",
+         "value": "{{client_id}}",
+         "type": "string"
+        },
+        {
+         "key": "password",
+         "value": "{{client_secret}}",
+         "type": "string"
+        }
+       ]
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "User info",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/oauth/userinfo",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "oauth",
+        "userinfo"
+       ]
+      },
+      "description": "With an access token that has the openid scope: the user's id, and name and email for the profile and email scopes."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Change an application",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/oauth/clients/{{client_ref}}",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "oauth",
+        "clients",
+        "{{client_ref}}"
+       ]
+      },
+      "description": "Administrators only. Narrower rights apply at once: its refresh tokens and consents are dropped. enabled false ends its tokens.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"name\": \"Backup job\",\n  \"grants\": [\n    \"client_credentials\"\n  ],\n  \"scopes\": [\n    \"hosts:read\"\n  ],\n  \"domains\": [],\n  \"enabled\": true\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "New client secret",
+     "request": {
+      "method": "POST",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/oauth/clients/{{client_ref}}/secret",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "oauth",
+        "clients",
+        "{{client_ref}}",
+        "secret"
+       ]
+      },
+      "description": "Administrators only. The old secret stops working at once; the new one is shown once."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));",
+         "const j = pm.response.json(); pm.collectionVariables.set('client_secret', j.client_secret);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Delete an application",
+     "request": {
+      "method": "DELETE",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/oauth/clients/{{client_ref}}",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "oauth",
+        "clients",
+        "{{client_ref}}"
+       ]
+      },
+      "description": "Administrators only. Its tokens stop working at once."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Your authorized applications",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/oauth/consents",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "oauth",
+        "consents"
+       ]
+      },
+      "description": "Applications you allowed, with the scopes."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Withdraw an application",
+     "request": {
+      "method": "DELETE",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/oauth/consents/{{client_id}}",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "oauth",
+        "consents",
+        "{{client_id}}"
+       ]
+      },
+      "description": "From a signed-in session. Ends its refresh tokens; it has to ask again."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Identity providers",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/auth/providers",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "auth",
+        "providers"
+       ]
+      },
+      "description": "Administrators only. Client secrets are never returned (has_secret says whether one is set). callback is the address to register at the provider."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Set identity providers",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/auth/providers",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "auth",
+        "providers"
+       ]
+      },
+      "description": "Administrators only. Replaces the list. Leave client_secret out to keep the one stored. A first sign-in creates an account without roles.",
+      "body": {
+       "mode": "raw",
+       "raw": "[\n  {\n    \"id\": \"corp\",\n    \"label\": \"Corp SSO\",\n    \"issuer\": \"https://login.microsoftonline.com/TENANT/v2.0\",\n    \"client_id\": \"CLIENT-ID\",\n    \"client_secret\": \"SECRET\",\n    \"scopes\": [],\n    \"enabled\": true\n  }\n]",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Sign-in options",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/auth/providers/public",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "auth",
+        "providers",
+        "public"
+       ]
+      },
+      "description": "The enabled providers, as the sign-in page shows them. No sign-in needed.",
+      "auth": {
+       "type": "noauth"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Your sign-in methods",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/auth/identities",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "auth",
+        "identities"
+       ]
+      },
+      "description": "Your linked provider accounts, and whether you have a password."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));",
+         "const j = pm.response.json(); if (j.identities.length) pm.collectionVariables.set('identity_id', j.identities[0].id);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Unlink a provider account",
+     "request": {
+      "method": "DELETE",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/auth/identities/{{identity_id}}",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "auth",
+        "identities",
+        "{{identity_id}}"
+       ]
+      },
+      "description": "From a signed-in session. Refused (409) for the only way into an account without a password."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "All linked accounts",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/identities",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "identities"
+       ]
+      },
+      "description": "Administrators only."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "MCP service",
+   "description": "The MCP server for AI assistants, published at its own name. Clients register themselves there (POST /oauth/register at that name) and people sign in with OAuth. Administrators only.",
+   "item": [
+    {
+     "name": "MCP service",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/mcp",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "mcp"
+       ]
+      },
+      "description": "Its settings, the address for clients, whether its process runs, and how many clients registered."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Change the MCP service",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": {
+       "raw": "{{base_url}}/api/v1/mcp",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "mcp"
+       ]
+      },
+      "description": "enabled publishes it at fqdn and port with the certificate; access_list_id limits who may reach it (null: any address, which cloud assistants need). The answer carries the result of the apply.",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"enabled\": true,\n  \"fqdn\": \"mcp.example.com\",\n  \"port\": 443,\n  \"certificate_id\": 1,\n  \"access_list_id\": null\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Restart the MCP service",
+     "request": {
+      "method": "POST",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/mcp/restart",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "mcp",
+        "restart"
+       ]
+      },
+      "description": ""
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
    "name": "Account and administration",
    "item": [
     {
@@ -3217,10 +4306,10 @@
         "users"
        ]
       },
-      "description": "roles: config_read, config_write, analytics. scope limits the account to domains; leave it empty for everything.",
+      "description": "roles: config_read, config_write, analytics, mcp (use the MCP service). scope limits the account to domains; leave it empty for everything.",
       "body": {
        "mode": "raw",
-       "raw": "{\n  \"email\": \"sam@example.com\",\n  \"name\": \"Sam\",\n  \"password\": \"choose a long password\",\n  \"is_admin\": false,\n  \"roles\": [\n    \"config_write\",\n    \"analytics\"\n  ],\n  \"scope\": [\n    \"*.example.com\"\n  ]\n}",
+       "raw": "{\n  \"email\": \"sam@example.com\",\n  \"name\": \"Sam\",\n  \"password\": \"choose a long password\",\n  \"is_admin\": false,\n  \"roles\": [\n    \"config_write\",\n    \"analytics\",\n    \"mcp\"\n  ],\n  \"scope\": [\n    \"*.example.com\"\n  ]\n}",
        "options": {
         "raw": {
          "language": "json"
@@ -3377,7 +4466,7 @@
         "update"
        ]
       },
-      "description": "Starts an upgrade to the newest build of a channel: stable (numbered releases) or edge (the newest build before release). Answers 202 at once; ngmym restarts a few seconds later. Follow it with the request above. Administrators only.",
+      "description": "Starts an upgrade to the newest build of a channel, stable or edge (stable only for installations made with apt, which are upgraded through apt, nginx included). Answers at once; ngmym restarts a few seconds later.",
       "body": {
        "mode": "raw",
        "raw": "{\n  \"channel\": \"stable\"\n}",
@@ -3417,6 +4506,88 @@
        ]
       },
       "description": "Every change made through ngmym, newest first. Administrators only."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Service log",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/system/log?level=warn&limit=200",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "system",
+        "log"
+       ],
+       "query": [
+        {
+         "key": "level",
+         "value": "warn"
+        },
+        {
+         "key": "limit",
+         "value": "200"
+        }
+       ]
+      },
+      "description": "Administrators only. ngmym's own recent log (the last 5,000 lines), separate from the nginx log files. level, source (ngmym or mcp), q (text), after (only newer lines, to follow), limit (1 to 5000). Secret-looking values are never kept."
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test('succeeds', () => pm.expect(pm.response.code).to.be.below(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Service log as text",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{base_url}}/api/v1/system/log?format=text&limit=5000",
+       "host": [
+        "{{base_url}}"
+       ],
+       "path": [
+        "api",
+        "v1",
+        "system",
+        "log"
+       ],
+       "query": [
+        {
+         "key": "format",
+         "value": "text"
+        },
+        {
+         "key": "limit",
+         "value": "5000"
+        }
+       ]
+      },
+      "description": "The same lines as plain text, for saving."
      },
      "event": [
       {
@@ -3513,10 +4684,10 @@
         "tokens"
        ]
       },
-      "description": "Only possible from a signed-in session, not with another token. The token is shown once, in this answer. scopes is read or write.",
+      "description": "Only possible from a signed-in session, not with another token. The token is shown once, in this answer. scopes is a space-separated list (see Scopes), at most what your roles allow; \"read\" (everything you can see) and \"write\" (everything you can do) still work. domains limits the token to some domains.",
       "body": {
        "mode": "raw",
-       "raw": "{\n  \"name\": \"monitoring\",\n  \"scopes\": \"read\",\n  \"expires_in_days\": 90\n}",
+       "raw": "{\n  \"name\": \"monitoring\",\n  \"scopes\": \"hosts:read analytics:read\",\n  \"domains\": [],\n  \"expires_in_days\": 90\n}",
        "options": {
         "raw": {
          "language": "json"
