@@ -9,6 +9,12 @@ Nothing yet.
 
 ## v0.1.10
 
+- Service log (Server, Service log, and `GET /api/v1/system/log`,
+  administrators only): ngmym's own recent log lines, the MCP service's
+  included, with filters by level, source and text, following, and a text
+  download. Separate from the nginx log files. Values of fields that look
+  like secrets are never kept. Refused MCP client registrations and OAuth
+  authorizations are now logged with the reason.
 - Fix: claude.ai could not connect to the MCP service ("cannot sign in",
   no sign-in page). Clients may now register with a client secret
   (client_secret_post or client_secret_basic), as claude.ai does, besides as

@@ -105,3 +105,13 @@ func TestSupervisor(t *testing.T) {
 	cancel()
 	<-done
 }
+
+func TestParseChildLine(t *testing.T) {
+	l, msg, rest := parseLine(`time=2026-12-28T10:00:00.000Z level=WARN msg="token check failed" err="ngmym answered 401"`)
+	if l != slog.LevelWarn || msg != "token check failed" || rest != `err="ngmym answered 401"` {
+		t.Errorf("got %v %q %q", l, msg, rest)
+	}
+	if l, msg, _ := parseLine("panic: something"); l != slog.LevelInfo || msg != "panic: something" {
+		t.Errorf("plain line: %v %q", l, msg)
+	}
+}

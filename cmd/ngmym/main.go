@@ -22,6 +22,7 @@ import (
 	"github.com/mycollablab/ngmym/internal/auth"
 	"github.com/mycollablab/ngmym/internal/config"
 	"github.com/mycollablab/ngmym/internal/install"
+	"github.com/mycollablab/ngmym/internal/logbuf"
 	"github.com/mycollablab/ngmym/internal/mcpsvc"
 	"github.com/mycollablab/ngmym/internal/npmimport"
 	"github.com/mycollablab/ngmym/internal/secrets"
@@ -156,10 +157,12 @@ func serve(ctx context.Context, args []string) error {
 	if err := level.UnmarshalText([]byte(strings.ToUpper(cfg.LogLevel))); err != nil {
 		return usageError(fmt.Sprintf("invalid log level %q", cfg.LogLevel))
 	}
-	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+	// The journal gets every line; the interface the recent ones (logbuf).
+	buf := logbuf.New(5000)
+	log := slog.New(buf.Handler(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})))
 	// On a CPU without AVX the analytics database cannot run; app.Run then
 	// leaves analytics off and says so, rather than refusing to start.
-	return app.Run(ctx, cfg, version, log)
+	return app.Run(ctx, cfg, version, log, buf)
 }
 
 func runInstall(ctx context.Context, args []string) error {

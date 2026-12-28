@@ -2,15 +2,25 @@ package api
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/mycollablab/ngmym/internal/analytics"
+	"github.com/mycollablab/ngmym/internal/auth"
+	"github.com/mycollablab/ngmym/internal/ingest"
+	"github.com/mycollablab/ngmym/internal/logbuf"
 	"github.com/mycollablab/ngmym/internal/mcpsvc"
 	"github.com/mycollablab/ngmym/internal/store"
 )
@@ -274,5 +284,50 @@ func TestMCPService(t *testing.T) {
 	}
 	if out, _ = call("analytics", map[string]any{"action": "guide"}); !strings.Contains(out, "Dimension:") || !strings.Contains(out, "BLOCKED") {
 		t.Errorf("guide lacks the enums from the schema: %q", out)
+	}
+}
+
+func TestServiceLogAPI(t *testing.T) {
+	buf := logbuf.New(100)
+	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "config.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	setup, hash, _ := auth.NewToken("setup_")
+	st.SetSetting(context.Background(), SetupTokenKey, hex.EncodeToString(hash))
+	log := slog.New(buf.Handler(slog.NewTextHandler(io.Discard, nil)))
+	srv := httptest.NewServer(New(Deps{Log: log, Version: "test", UI: fstest.MapFS{"index.html": {Data: []byte("x")}}, Store: st, ServiceLog: buf,
+		WriterStats: func() analytics.WriterStats { return analytics.WriterStats{} }, IngestStats: func() ingest.Stats { return ingest.Stats{} },
+		Retention: func() time.Duration { return time.Hour }}))
+	defer srv.Close()
+	admin := adminOf(t, srv, setup)
+	log.Info("MCP service started", "source", "mcp", "pid", 42)
+	log.Warn("something odd", "host", 3)
+
+	var res logbuf.Result
+	if code := admin.do("GET", "/api/v1/system/log?source=mcp", nil, &res); code != 200 || len(res.Lines) != 1 || res.Lines[0].Attrs["pid"] != "42" {
+		t.Fatalf("mcp lines: %d %+v", code, res)
+	}
+	if admin.do("GET", "/api/v1/system/log?level=warn", nil, &res); len(res.Lines) != 1 || res.Lines[0].Msg != "something odd" {
+		t.Errorf("warn lines: %+v", res.Lines)
+	}
+	if code := admin.do("GET", "/api/v1/system/log?level=loud", nil, nil); code != 400 {
+		t.Errorf("bad level: %d", code)
+	}
+	req, _ := http.NewRequest("GET", srv.URL+"/api/v1/system/log?format=text", nil)
+	resp, err := admin.http.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(b), "WARN  ngmym something odd") {
+		t.Errorf("text download: %q", b)
+	}
+	// Administrators only, separate from the nginx logs.
+	reader := userOf(t, admin, srv, "reader@example.com", []string{"config_read", "analytics"}, nil)
+	if code := reader.do("GET", "/api/v1/system/log", nil, nil); code != 403 {
+		t.Errorf("non-admin read the service log: %d", code)
 	}
 }

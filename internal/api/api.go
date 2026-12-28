@@ -22,6 +22,7 @@ import (
 	"github.com/mycollablab/ngmym/internal/cluster"
 	"github.com/mycollablab/ngmym/internal/enrich"
 	"github.com/mycollablab/ngmym/internal/ingest"
+	"github.com/mycollablab/ngmym/internal/logbuf"
 	"github.com/mycollablab/ngmym/internal/mcpsvc"
 	"github.com/mycollablab/ngmym/internal/nginx"
 	"github.com/mycollablab/ngmym/internal/oauth"
@@ -52,6 +53,8 @@ type Deps struct {
 	// Box seals secrets the cluster shares (OAuth signing key, identity
 	// provider secrets, authorization codes). nil turns OAuth off.
 	Box oauth.Sealer
+	// ServiceLog holds ngmym's recent log lines; nil in tests.
+	ServiceLog *logbuf.Buffer
 	// MCP supervises the MCP service; nil when nginx management is disabled.
 	MCP *mcpsvc.Supervisor
 	// OIDCClient talks to identity providers (tests); nil is the default.
@@ -102,6 +105,7 @@ func New(d Deps) http.Handler {
 	s.registerOAuth()
 	s.registerIdP()
 	s.registerMCP()
+	s.registerServiceLog()
 	s.registerHosts()
 	s.registerBots()
 	s.registerNginx()
