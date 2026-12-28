@@ -22,14 +22,14 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           # The newest patch release of the Go version the module asks for:
           # security fixes in Go's standard library arrive as patch releases.
           go-version: "1.26.x"
           check-latest: true
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           cache: npm
@@ -37,7 +37,7 @@ jobs:
       # Many tests drive a real nginx, and the certificate tests use Let's
       # Encrypt's test server. Without these they would skip themselves.
       - run: sudo apt-get update && sudo apt-get install -y nginx libnginx-mod-stream
-      - run: go install github.com/letsencrypt/pebble/v2/cmd/pebble@latest github.com/letsencrypt/pebble/v2/cmd/pebble-challtestsrv@latest
+      - run: go install github.com/letsencrypt/pebble/v2/cmd/pebble@v2.10.3 github.com/letsencrypt/pebble/v2/cmd/pebble-challtestsrv@v2.10.3
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: make build

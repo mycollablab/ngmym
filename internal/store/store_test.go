@@ -59,7 +59,7 @@ func TestMigrationsAndReopen(t *testing.T) {
 		t.Errorf("retention after reopen: %d", got)
 	}
 	var v int
-	if err := s.r.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 11 {
+	if err := s.r.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != 12 {
 		t.Errorf("user_version = %d, %v", v, err)
 	}
 }
@@ -175,7 +175,7 @@ func TestUsersSessionsTokens(t *testing.T) {
 	}
 
 	// Changing the password ends sessions; deleting the user ends tokens.
-	if err := s.SetPassword(ctx, bob.ID, "newhash"); err != nil {
+	if err := s.SetPassword(ctx, bob.ID, "newhash", false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.SessionUser(ctx, sid); !errors.Is(err, ErrNotFound) {

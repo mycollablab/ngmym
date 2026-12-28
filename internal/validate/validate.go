@@ -145,6 +145,11 @@ func HeaderName(s string) error {
 			return errf("invalid header name %q: use letters, digits, - and _", s)
 		}
 	}
+	// ngmym sets Host itself; a second one would let a site name a
+	// different virtual host on the backend than the one nginx checked.
+	if strings.EqualFold(s, "Host") {
+		return errf("the Host header is set by ngmym and cannot be changed")
+	}
 	return nil
 }
 

@@ -4,8 +4,9 @@
 // protected resource metadata (RFC 9728) and analytics downloads, and leaves
 // OAuth to ngmym (nginx sends those paths there).
 //
-// It has two tools, kept small for the model's context: "config" for proxy
-// hosts and "analytics" for the GraphQL analytics API. Each call runs as the
+// Its tools are kept small for the model's context: "config" reads proxy
+// hosts, "config_write" changes them (marked destructive, so clients ask
+// the user), and "analytics" queries the GraphQL analytics API. Each call runs as the
 // signed-in user: the service passes the user's access token on to ngmym's
 // API, which checks it and limits MCP tokens to proxy hosts and analytics,
 // without deletes.
@@ -14,6 +15,7 @@ package mcpsvc
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,10 +41,16 @@ type Options struct {
 	PublicURL string // where clients connect, such as https://mcp.example.com/mcp
 	Version   string
 	Log       *slog.Logger
+	// Key is nginx's key (from the environment, KeyEnv): nginx sends it with
+	// every request, and the service shows it to ngmym's admin socket.
+	Key string
 }
 
+// KeyEnv is the environment variable that hands the child nginx's key.
+const KeyEnv = "NGMYM_NGINX_KEY"
+
 // Scopes the service asks for and its tokens carry.
-var Scopes = []string{"analytics:read", "hosts:read", "hosts:write", "mcp", "offline_access"}
+var Scopes = []string{"analytics:read", "certs:read", "hosts:read", "hosts:write", "mcp", "offline_access"}
 
 // Service is the MCP service.
 type Service struct {
@@ -52,6 +60,9 @@ type Service struct {
 	dl    *downloads
 	mu    sync.Mutex
 	known map[[32]byte]knownToken // tokens checked recently
+	// queries limits analytics queries running at once: each may hold a
+	// large answer in memory.
+	queries chan struct{}
 }
 
 type knownToken struct {
@@ -63,7 +74,7 @@ func New(opt Options) *Service {
 	if opt.Log == nil {
 		opt.Log = slog.New(slog.DiscardHandler)
 	}
-	s := &Service{opt: opt, dl: newDownloads(), known: map[[32]byte]knownToken{}}
+	s := &Service{opt: opt, dl: newDownloads(), known: map[[32]byte]knownToken{}, queries: make(chan struct{}, 2)}
 	if sock, ok := strings.CutPrefix(opt.API, "unix:"); ok {
 		s.base = "http://ngmym"
 		s.api = &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{
@@ -82,8 +93,8 @@ func (s *Service) origin() string { return strings.TrimSuffix(s.opt.PublicURL, "
 // Handler serves everything nginx passes to the service.
 func (s *Service) Handler() http.Handler {
 	server := mcp.NewServer(&mcp.Implementation{Name: "ngmym", Title: "ngmym", Version: s.opt.Version}, &mcp.ServerOptions{
-		Instructions: "ngmym manages nginx proxy hosts and records traffic analytics. Use the config tool for proxy hosts " +
-			"(they are disabled, never deleted) and the analytics tool for traffic data; call each tool's guide or schema action " +
+		Instructions: "ngmym manages nginx proxy hosts and records traffic analytics. Use the config tool to read proxy hosts and " +
+			"config_write to change them (they are disabled, never deleted) and the analytics tool for traffic data; call each tool's guide or schema action " +
 			"when you need the details. Large results come back as download links.",
 	})
 	s.addConfigTool(server)
@@ -114,7 +125,18 @@ func (s *Service) Handler() http.Handler {
 	mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", meta)
 	mux.HandleFunc("GET /dl/{token}/{name}", s.dl.serve)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok\n") })
-	return mux
+	if s.opt.Key == "" {
+		return mux
+	}
+	// The socket is open to nginx's worker group: believe only nginx.
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Ngmym-Key")), []byte(s.opt.Key)) != 1 {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		r.Header.Del("X-Ngmym-Key")
+		mux.ServeHTTP(w, r)
+	})
 }
 
 // verify checks a bearer token by asking ngmym who it belongs to. Only
@@ -141,14 +163,23 @@ func (s *Service) verify(ctx context.Context, token string, r *http.Request) (*a
 		Scopes []string `json:"scopes"`
 	}
 	status, err := s.call(ctx, token, r.Header.Get("X-Real-IP"), http.MethodGet, "/api/v1/auth/me", nil, &me)
+	var ae apiError
+	if errors.As(err, &ae) && (ae.status == http.StatusUnauthorized || ae.status == http.StatusForbidden) {
+		// Expired, revoked or not for us: 401 with WWW-Authenticate, so the
+		// client knows to refresh or sign in again (not a server error).
+		return nil, fmt.Errorf("%w: %s", auth.ErrInvalidToken, ae.msg)
+	}
 	if err != nil {
 		return nil, err
 	}
 	if status != http.StatusOK || !me.MCP {
 		return nil, fmt.Errorf("%w: not a token for this MCP service", auth.ErrInvalidToken)
 	}
+	// Only who the token belongs to is cached; the client's address is read
+	// from each request (see as), so a stolen token used from elsewhere is
+	// logged and limited under its own address.
 	info := &auth.TokenInfo{Scopes: me.Scopes, Expiration: now.Add(time.Minute), UserID: strconv.FormatInt(me.ID, 10) + ":" + me.Email,
-		Extra: map[string]any{"token": token, "ip": r.Header.Get("X-Real-IP")}}
+		Extra: map[string]any{"token": token}}
 	s.mu.Lock()
 	s.known[key] = knownToken{info, now.Add(time.Minute)}
 	s.mu.Unlock()
@@ -171,6 +202,9 @@ func (s *Service) call(ctx context.Context, token, ip, method, path string, body
 		return 0, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	if s.opt.Key != "" {
+		req.Header.Set("X-Ngmym-Key", s.opt.Key)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -182,9 +216,12 @@ func (s *Service) call(ctx context.Context, token, ip, method, path string, body
 		return 0, fmt.Errorf("ngmym could not be reached: %w", err)
 	}
 	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
 	if err != nil {
 		return resp.StatusCode, err
+	}
+	if len(raw) > maxAnswer {
+		return resp.StatusCode, fmt.Errorf("the answer is larger than %d MB; narrow the query (fewer fields, a shorter range, a lower limit)", maxAnswer>>20)
 	}
 	switch o := out.(type) {
 	case nil:
@@ -223,12 +260,18 @@ func as(req *mcp.CallToolRequest) (token, ip string, err error) {
 		return "", "", errors.New("not signed in")
 	}
 	token, _ = req.Extra.TokenInfo.Extra["token"].(string)
-	ip, _ = req.Extra.TokenInfo.Extra["ip"].(string)
+	if req.Extra.Header != nil {
+		ip = req.Extra.Header.Get("X-Real-IP") // set by nginx for this request
+	}
 	if token == "" {
 		return "", "", errors.New("not signed in")
 	}
 	return token, ip, nil
 }
+
+// maxAnswer is the largest answer read from ngmym: a little more than a
+// download may hold.
+const maxAnswer = downloadMax + 4<<20
 
 // text is a tool result of plain text.
 func text(s string) *mcp.CallToolResult {

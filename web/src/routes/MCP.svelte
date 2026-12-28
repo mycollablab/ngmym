@@ -5,14 +5,14 @@
   import { toast } from '../lib/state.svelte';
   import { dateTime, relative } from '../lib/format';
 
-  interface Site { enabled: boolean; fqdn: string; port: number; certificate_id: number | null; access_list_id: number | null }
+  interface Site { enabled: boolean; fqdn: string; port: number; certificate_id: number | null; access_list_id: number | null; no_password_login?: boolean }
   interface View {
     available: boolean; site: Site; url?: string; published: boolean; analytics: boolean; callback?: string;
     status?: { running: boolean; pid?: number; started?: string; restarts: number; last_error?: string };
     tools: string[]; scopes: string[]; clients: number;
   }
   let view = $state<View | null>(null);
-  let form = $state<Site>({ enabled: false, fqdn: '', port: 443, certificate_id: null, access_list_id: null });
+  let form = $state<Site>({ enabled: false, fqdn: '', port: 443, certificate_id: null, access_list_id: null, no_password_login: false });
   let certs = $state<Certificate[]>([]);
   let lists = $state<AccessList[]>([]);
   let error = $state('');
@@ -75,10 +75,10 @@
   <section class="card stack">
     <header>
       <h2>What it is</h2>
-      <p class="muted">An MCP server for AI assistants such as Claude, ChatGPT or an IDE. It has two tools: <b>config</b> reads, creates and changes
-        proxy hosts and turns them on or off (it can never delete one), and <b>analytics</b> queries traffic data through GraphQL, handing back download
-        links for anything large. People sign in with their ngmym account and allow the assistant; it can then do what their roles allow, within those
-        two tools. Using it is a permission of its own: grant "Use the MCP service" under <a href="#/settings">Settings, Users</a>
+      <p class="muted">An MCP server for AI assistants such as Claude, ChatGPT or an IDE. It has three tools: <b>config</b> reads proxy hosts,
+        <b>config_write</b> creates and changes them and turns them on or off (it can never delete one, and clients ask before using it), and
+        <b>analytics</b> queries traffic data through GraphQL, handing back download links for anything large. People sign in with their ngmym account
+        and allow the assistant; it can then do what their roles allow, within those tools. Using it is a permission of its own: grant "Use the MCP service" under <a href="#/settings">Settings, Users</a>
         (administrators have it). It runs as its own process, which ngmym starts and watches while it is turned on.</p>
     </header>
   </section>
@@ -136,9 +136,12 @@
           <small>Cloud assistants (claude.ai, ChatGPT) connect from the internet and need "Any address". Local ones (Claude Code, desktop apps) work with a list of your networks.</small>
         </label>
       </div>
+      <label class="check"><input type="checkbox" bind:checked={form.no_password_login} /> Only single sign-on at this address</label>
+      <small class="hint">Turns off signing in with a password at the MCP address, so a guessed password is no use from there. People then sign in
+        through an identity provider (Sign-in and OAuth page). The admin interface keeps password sign-in.</small>
       <p class="hint">At this name nginx only passes on the MCP endpoint, sign-in, consent and the OAuth endpoints; the rest of the admin interface
         answers "not found" there. Sign-in and token requests are limited to 10 a minute per address, scanners are refused, and tokens issued for the MCP
-        service only work for its two tools' purposes.</p>
+        service only reach proxy hosts and analytics, and never delete.</p>
       {#if formError}<div class="notice error" role="alert">{formError}</div>{/if}
       <div><button class="primary" disabled={saving}>{saving ? 'Applying...' : 'Save and apply'}</button></div>
     </form>

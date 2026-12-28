@@ -4,7 +4,10 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"regexp"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/mycollablab/ngmym/internal/oauth"
 	"github.com/mycollablab/ngmym/internal/store"
@@ -17,6 +20,15 @@ import (
 const oidcCookie = "ngmym_oidc"
 
 func (s *server) registerIdP() {
+	// The sign-in page reads a message signInError sealed for it.
+	s.mux.Handle("GET /api/v1/auth/signin-error", s.guard(levelPublic, func(w http.ResponseWriter, r *http.Request, _ *identity) {
+		var m signInMessage
+		if s.Box == nil || oauth.Open(s.Box, signInErrorPurpose, r.URL.Query().Get("e"), &m) != nil || m.Expires < s.Now().Unix() {
+			writeJSON(w, http.StatusOK, map[string]string{"message": "Signing in through the identity provider failed."})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"message": m.Message})
+	}))
 	// The sign-in page lists the enabled providers.
 	s.mux.Handle("GET /api/v1/auth/providers/public", s.guard(levelPublic, func(w http.ResponseWriter, r *http.Request, _ *identity) {
 		out := []map[string]string{}
@@ -34,7 +46,7 @@ func (s *server) registerIdP() {
 			writeJSON(w, http.StatusOK, map[string]any{"providers": []oauth.Provider{}})
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"providers": s.idp.Providers(r.Context()), "callback": s.issuer(r) + "/auth/oidc/{id}/callback"})
+		writeJSON(w, http.StatusOK, map[string]any{"providers": withoutSecrets(s.idp.Providers(r.Context())), "callback": s.issuer(r) + "/auth/oidc/{id}/callback"})
 	}))
 	s.mux.Handle("PUT /api/v1/auth/providers", s.guard(levelAdmin, func(w http.ResponseWriter, r *http.Request, id *identity) {
 		if s.idp == nil {
@@ -55,11 +67,16 @@ func (s *server) registerIdP() {
 			names = append(names, p.ID)
 		}
 		s.Store.Audit(r.Context(), id.User.ID, "update", "identity_providers", 0, map[string]any{"providers": names})
-		writeJSON(w, http.StatusOK, map[string]any{"providers": saved, "callback": s.issuer(r) + "/auth/oidc/{id}/callback"})
+		writeJSON(w, http.StatusOK, map[string]any{"providers": withoutSecrets(saved), "callback": s.issuer(r) + "/auth/oidc/{id}/callback"})
 	}))
 
 	// Linked provider accounts: one's own, or everyone's for administrators.
 	s.mux.Handle("GET /api/v1/auth/identities", s.guard(levelAuth, func(w http.ResponseWriter, r *http.Request, id *identity) {
+		if id.User.ID == 0 {
+			// ListIdentities(0) means everyone's; a stand-in user has none.
+			writeJSON(w, http.StatusOK, map[string]any{"identities": []any{}, "has_password": false})
+			return
+		}
 		ids, err := s.Store.ListIdentities(r.Context(), id.User.ID)
 		if err != nil {
 			s.fail(w, err)
@@ -111,18 +128,44 @@ func safeReturn(v string) string {
 }
 
 // signInError sends the browser to the sign-in page with a message.
-func signInError(w http.ResponseWriter, r *http.Request, msg string) {
-	http.Redirect(w, r, "/#/login?error="+url.QueryEscape(msg), http.StatusFound)
+// withoutSecrets drops the sealed client secrets before providers leave
+// the server: has_secret says enough.
+func withoutSecrets(ps []oauth.Provider) []oauth.Provider {
+	out := slices.Clone(ps)
+	for k := range out {
+		out[k].SealedSecret = nil
+	}
+	return out
+}
+
+const signInErrorPurpose = "signin-error"
+
+type signInMessage struct {
+	Message string `json:"m"`
+	Expires int64  `json:"e"`
+}
+
+// signInError sends the browser to the sign-in page with a message. The
+// message is sealed, so the page only shows what this server wrote: a link
+// cannot put text of its own choosing on the real sign-in page.
+func (s *server) signInError(w http.ResponseWriter, r *http.Request, msg string) {
+	v := "failed"
+	if s.Box != nil {
+		if sealed, err := oauth.Seal(s.Box, signInErrorPurpose, signInMessage{msg, s.Now().Add(10 * time.Minute).Unix()}); err == nil {
+			v = sealed
+		}
+	}
+	http.Redirect(w, r, "/#/login?error="+url.QueryEscape(v), http.StatusFound)
 }
 
 func (s *server) oidcStart(w http.ResponseWriter, r *http.Request) {
 	if s.idp == nil {
-		signInError(w, r, "Identity providers are not available on this server.")
+		s.signInError(w, r, "Identity providers are not available on this server.")
 		return
 	}
 	p, ok := s.idp.Provider(r.Context(), r.PathValue("id"))
 	if !ok {
-		signInError(w, r, "This sign-in option is not enabled.")
+		s.signInError(w, r, "This sign-in option is not enabled.")
 		return
 	}
 	var link int64
@@ -132,7 +175,7 @@ func (s *server) oidcStart(w http.ResponseWriter, r *http.Request) {
 		// navigation from the settings page, so the session cookie comes).
 		id, err := s.identify(r)
 		if err != nil || id == nil || id.Kind != "session" {
-			signInError(w, r, "Sign in first, then link the account from your settings.")
+			s.signInError(w, r, "Sign in first, then link the account from your settings.")
 			return
 		}
 		link, ret = id.User.ID, "#/settings"
@@ -140,7 +183,7 @@ func (s *server) oidcStart(w http.ResponseWriter, r *http.Request) {
 	dest, cookie, err := s.idp.Begin(r.Context(), p, s.oidcRedirect(r, p.ID), link, ret, s.Now())
 	if err != nil {
 		s.Log.Warn("starting a sign-in at an identity provider failed", "provider", p.ID, "err", err)
-		signInError(w, r, "The identity provider could not be reached: "+err.Error())
+		s.signInError(w, r, "The identity provider could not be reached: "+err.Error())
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: oidcCookie, Value: cookie, Path: "/auth/oidc/", MaxAge: 600, HttpOnly: true,
@@ -149,31 +192,34 @@ func (s *server) oidcStart(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, dest, http.StatusFound)
 }
 
+var oauthErrorCode = regexp.MustCompile(`^[a-z_]{1,40}$`)
+
 func (s *server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	providerID := r.PathValue("id")
 	http.SetCookie(w, &http.Cookie{Name: oidcCookie, Path: "/auth/oidc/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	if s.idp == nil {
-		signInError(w, r, "Identity providers are not available on this server.")
+		s.signInError(w, r, "Identity providers are not available on this server.")
 		return
 	}
 	q := r.URL.Query()
 	if e := q.Get("error"); e != "" {
-		msg := "The identity provider did not sign you in (" + e + ")."
-		if d := q.Get("error_description"); d != "" && len(d) < 300 {
-			msg += " " + d
+		// Anyone can open this address with any query, so only a plain
+		// error code is repeated, and the provider's description is not.
+		if !oauthErrorCode.MatchString(e) {
+			e = "unknown error"
 		}
-		signInError(w, r, msg)
+		s.signInError(w, r, "The identity provider did not sign you in ("+e+").")
 		return
 	}
 	c, err := r.Cookie(oidcCookie)
 	if err != nil {
-		signInError(w, r, oauth.ErrFlow.Error())
+		s.signInError(w, r, oauth.ErrFlow.Error())
 		return
 	}
 	res, err := s.idp.Finish(r.Context(), providerID, s.oidcRedirect(r, providerID), q.Get("code"), q.Get("state"), c.Value, s.Now())
 	if err != nil {
 		s.Log.Warn("a sign-in at an identity provider failed", "provider", providerID, "err", err)
-		signInError(w, r, err.Error())
+		s.signInError(w, r, err.Error())
 		return
 	}
 	ctx, cl := r.Context(), res.Claims
@@ -181,12 +227,12 @@ func (s *server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		err := s.Store.LinkIdentity(ctx, res.LinkUser, res.Provider, cl.Subject, cl.Email)
 		switch {
 		case errors.Is(err, store.ErrConflict):
-			http.Redirect(w, r, "/#/settings?link_error="+url.QueryEscape("That account is already linked, to this or another user."), http.StatusFound)
+			http.Redirect(w, r, "/#/settings?link_error=conflict", http.StatusFound)
 		case err != nil:
 			s.fail(w, err)
 		default:
 			s.Store.Audit(ctx, res.LinkUser, "link", "identity", 0, map[string]string{"provider": res.Provider})
-			http.Redirect(w, r, "/#/settings?linked="+url.QueryEscape(res.Provider), http.StatusFound)
+			http.Redirect(w, r, "/#/settings?linked=1", http.StatusFound)
 		}
 		return
 	}
@@ -199,7 +245,7 @@ func (s *server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, store.ErrNotFound):
 		email := strings.TrimSpace(cl.Email)
 		if email == "" || cl.EmailVerified != nil && !*cl.EmailVerified {
-			signInError(w, r, "The identity provider did not confirm an email address for this account, which ngmym needs to create one.")
+			s.signInError(w, r, "The identity provider did not confirm an email address for this account, which ngmym needs to create one.")
 			return
 		}
 		name := strings.TrimSpace(cl.Name)
@@ -210,7 +256,7 @@ func (s *server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, store.ErrConflict) {
 			// Never take over an existing account by its email: the user
 			// proves they own it by signing in, then links the provider.
-			signInError(w, r, "An account with the email "+email+" already exists. Sign in with its password, then link this provider under Settings.")
+			s.signInError(w, r, "An account with the email "+email+" already exists. Sign in with its password, then link this provider under Settings.")
 			return
 		}
 		if err != nil {
@@ -224,7 +270,7 @@ func (s *server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if u.Disabled {
-		signInError(w, r, "This account is disabled.")
+		s.signInError(w, r, "This account is disabled.")
 		return
 	}
 	if err := s.createSession(w, r, u); err != nil {

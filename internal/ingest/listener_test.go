@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -114,4 +115,40 @@ func TestStaleSocketIsReplacedAndFullQueueDrops(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	p.Close()
+}
+
+// With a key, only lines that open with it count: the socket is open to
+// nginx's worker group, which other programs may share.
+func TestPipelineKey(t *testing.T) {
+	opt := testOptions(t)
+	opt.Key = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	p, err := Listen(opt, quiet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Start()
+	c, err := net.DialUnix("unixgram", nil, &net.UnixAddr{Name: opt.SocketPath, Net: "unixgram"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	keyed := strings.Replace(sample, `ngmym: {`, `ngmym: {"k":"`+opt.Key+`",`, 1)
+	c.Write([]byte(keyed))
+	c.Write([]byte(sample)) // no key: forged
+	c.Write([]byte(strings.Replace(sample, `ngmym: {`, `ngmym: {"k":"wrong",`, 1)))
+	deadline := time.Now().Add(5 * time.Second)
+	for p.Stats().Received < 3 {
+		if time.Now().After(deadline) {
+			t.Fatalf("received %d datagrams", p.Stats().Received)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	p.Close()
+	n := 0
+	for range p.Rows() {
+		n++
+	}
+	if st := p.Stats(); n != 1 || st.Forged != 2 {
+		t.Errorf("rows=%d stats=%+v", n, st)
+	}
 }

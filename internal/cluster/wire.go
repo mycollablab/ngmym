@@ -12,6 +12,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -88,6 +89,13 @@ type response struct {
 	Data  json.RawMessage `json:"data,omitempty"`
 }
 
+// responseAAD binds a response to the request it answers, so a recorded
+// response cannot be handed back for another request.
+func responseAAD(sealedRequest []byte) string {
+	h := sha256.Sum256(sealedRequest)
+	return "response " + hex.EncodeToString(h[:])
+}
+
 // maxSkew is how far two nodes' clocks may differ. Messages outside it are
 // refused, which also bounds how long a recorded message could be replayed.
 const maxSkew = 5 * time.Minute
@@ -141,7 +149,7 @@ func call(ctx context.Context, s *sealer, url, from, op string, args, out any) e
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("the other node answered HTTP %d (is ngmym reachable at %s?)", resp.StatusCode, url)
 	}
-	plain, err = s.open(raw, "response")
+	plain, err = s.open(raw, responseAAD(body))
 	if err != nil {
 		return err
 	}

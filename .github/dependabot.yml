@@ -1,5 +1,7 @@
 # Dependabot opens pull requests when a dependency has a newer version, and
-# straight away when one has a security fix. Related updates are grouped so
+# straight away when one has a security fix. Other versions wait a week
+# (cooldown): a release that turns out to be malicious is usually pulled
+# within days, before it would be proposed here. Related updates are grouped so
 # that a week's worth arrives as a few pull requests, not dozens.
 version: 2
 updates:
@@ -8,6 +10,8 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     groups:
       go-x:
@@ -21,6 +25,8 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 5
     groups:
       web-minor-and-patch:
@@ -37,6 +43,8 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    cooldown:
+      default-days: 7
     groups:
       actions:
         patterns: ["*"]

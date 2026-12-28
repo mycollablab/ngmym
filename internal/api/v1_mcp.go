@@ -29,7 +29,7 @@ type mcpView struct {
 func (s *server) mcpView(r *http.Request) mcpView {
 	m := s.Store.MCPSite(r.Context())
 	v := mcpView{Available: s.MCP != nil && s.Applier != nil, Site: m, Published: m.Published(), Analytics: s.AnalyticsOff == "",
-		Tools: []string{"config", "analytics"}, Scopes: MCPScopes}
+		Tools: []string{"config", "config_write", "analytics"}, Scopes: MCPScopes}
 	if m.Published() {
 		v.URL = m.URL()
 		v.Callback = m.Origin() + "/auth/oidc/{id}/callback"
@@ -111,12 +111,21 @@ func (s *server) registerMCP() {
 		}
 		if in.AccessListID != nil {
 			lists, _ := s.Store.ListAccessLists(ctx)
-			found := false
-			for _, l := range lists {
-				found = found || l.ID == *in.AccessListID
+			var list *store.AccessList
+			for i := range lists {
+				if lists[i].ID == *in.AccessListID {
+					list = &lists[i]
+				}
 			}
-			if !found {
+			if list == nil {
 				writeError(w, http.StatusBadRequest, "that access list does not exist")
+				return
+			}
+			// Only the list's address rules apply here (MCP clients cannot
+			// answer a login prompt): a list of logins alone would leave the
+			// service open to everyone.
+			if len(list.Rules) == 0 {
+				writeError(w, http.StatusBadRequest, "the access list "+list.Name+" has no address rules; the MCP service only uses address rules, so it would be open to everyone")
 				return
 			}
 		}

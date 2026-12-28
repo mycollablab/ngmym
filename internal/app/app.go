@@ -63,6 +63,13 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 	if err := ensureSetupToken(ctx, st, log); err != nil {
 		return err
 	}
+	// nginx proves itself with this key on ngmym's sockets (nginx.Params.Key).
+	nginxKey := ""
+	if !cfg.Nginx.Disable {
+		if nginxKey, err = nginx.LoadKey(cfg.DataDir); err != nil {
+			return fmt.Errorf("nginx key: %w", err)
+		}
+	}
 	// Retention is a runtime setting: read fresh so a change in the UI takes
 	// effect without a restart. Process config is only the fallback.
 	retention := func() time.Duration {
@@ -145,6 +152,7 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 			observe = botMgr.Observe
 		}
 		pipeline, err := ingest.Listen(ingest.Options{
+			Key:          nginxKey,
 			Enrich:       visitors.Enricher.Worker,
 			Observe:      observe,
 			SocketPath:   cfg.AccessSocket(),
@@ -201,7 +209,7 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 	var certs *acme.Manager
 	var svc *nginx.Service
 	if !cfg.Nginx.Disable {
-		applier, svc, err = startNginx(gctx, g, cfg, st, log, off != "", botMgr.Prepare)
+		applier, svc, err = startNginx(gctx, g, cfg, st, log, off != "", nginxKey, botMgr.Prepare)
 		if err != nil {
 			stopIngest()
 			return err
@@ -238,6 +246,7 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 			return []string{"mcp", "serve", "--socket", filepath.Join(cfg.RunDir, "mcp.sock"), "--group", cfg.SocketGroup,
 				"--api", AdminUpstream(cfg.RunDir), "--url", m.URL()}
 		}, log)
+		mcpSup.Key = nginxKey
 		g.Go(func() error { return mcpSup.Run(gctx) })
 	}
 	if botMgr != nil && applier != nil {
@@ -249,7 +258,7 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 			stopIngest()
 			return fmt.Errorf("bot challenge socket: %w", err)
 		}
-		challenge := &http.Server{Handler: botMgr.ChallengeHandler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute}
+		challenge := &http.Server{Handler: nginx.RequireKey(nginxKey, botMgr.ChallengeHandler()), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute}
 		g.Go(func() error {
 			defer os.Remove(sock)
 			if err := challenge.Serve(bln); !errors.Is(err, http.ErrServerClosed) {
@@ -269,34 +278,37 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 		stopIngest()
 		return fmt.Errorf("listen %s: %w", cfg.Listen, err)
 	}
+	apiHandler := api.New(api.Deps{
+		Log:            log,
+		Version:        version,
+		DataDir:        cfg.DataDir,
+		UI:             web.FS(),
+		Store:          st,
+		Applier:        applier,
+		Cluster:        node,
+		ACME:           certs,
+		Service:        svc,
+		Logs:           nginx.Logs{Dir: cfg.Nginx.LogDir},
+		ConfDir:        cfg.Nginx.ConfDir,
+		AdminCertDir:   filepath.Join(cfg.Nginx.ConfDir, "certs", "admin"),
+		HTTPSPort:      cfg.Nginx.HTTPSPort,
+		StreamsEnabled: cfg.Nginx.Streams,
+		ReservedPorts:  ReservedPorts(cfg),
+		Querier:        querier,
+		AnalyticsOff:   off,
+		Visitors:       visitors,
+		Bots:           botMgr,
+		Box:            box,
+		MCP:            mcpSup,
+		ServiceLog:     serviceLog,
+		WriterStats:    writerStats,
+		IngestStats:    ingestStats,
+		Retention:      retention,
+	})
 	srv := &http.Server{
-		Handler: api.New(api.Deps{
-			Log:            log,
-			Version:        version,
-			DataDir:        cfg.DataDir,
-			UI:             web.FS(),
-			Store:          st,
-			Applier:        applier,
-			Cluster:        node,
-			ACME:           certs,
-			Service:        svc,
-			Logs:           nginx.Logs{Dir: cfg.Nginx.LogDir},
-			ConfDir:        cfg.Nginx.ConfDir,
-			AdminCertDir:   filepath.Join(cfg.Nginx.ConfDir, "certs", "admin"),
-			HTTPSPort:      cfg.Nginx.HTTPSPort,
-			StreamsEnabled: cfg.Nginx.Streams,
-			ReservedPorts:  ReservedPorts(cfg),
-			Querier:        querier,
-			AnalyticsOff:   off,
-			Visitors:       visitors,
-			Bots:           botMgr,
-			Box:            box,
-			MCP:            mcpSup,
-			ServiceLog:     serviceLog,
-			WriterStats:    writerStats,
-			IngestStats:    ingestStats,
-			Retention:      retention,
-		}),
+		// The TCP listener refuses requests a proxy host forwarded to it
+		// (see api.DirectOnly); nginx itself uses the admin socket.
+		Handler:           api.DirectOnly(apiHandler),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		// Long-lived responses (the live status stream) end when ngmym stops,
@@ -322,6 +334,12 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 			}
 			if err := st.PruneHistory(gctx); err != nil && gctx.Err() == nil {
 				log.Warn("pruning the activity log failed", "err", err)
+			}
+			if err := st.PruneRefreshTokens(gctx); err != nil && gctx.Err() == nil {
+				log.Warn("pruning OAuth refresh tokens failed", "err", err)
+			}
+			if err := st.PruneDynamicClients(gctx); err != nil && gctx.Err() == nil {
+				log.Warn("pruning unused MCP client registrations failed", "err", err)
 			}
 			select {
 			case <-gctx.Done():
@@ -349,7 +367,8 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 			return fmt.Errorf("admin socket: %w", err)
 		}
 		proxied = &http.Server{
-			Handler: srv.Handler, ReadHeaderTimeout: srv.ReadHeaderTimeout, IdleTimeout: srv.IdleTimeout,
+			// Only nginx (with the key) may name the visitor's address here.
+			Handler: nginx.RequireKey(nginxKey, apiHandler), ReadHeaderTimeout: srv.ReadHeaderTimeout, IdleTimeout: srv.IdleTimeout,
 			BaseContext: func(net.Listener) context.Context { return api.ThroughNginx(gctx) },
 		}
 		g.Go(func() error {
@@ -405,7 +424,7 @@ func Run(ctx context.Context, cfg config.Config, version string, log *slog.Logge
 
 // startNginx prepares the configuration tree and starts the Applier, and
 // nginx itself when ngmym supervises it.
-func startNginx(ctx context.Context, g *errgroup.Group, cfg config.Config, st *store.Store, log *slog.Logger, noAnalytics bool,
+func startNginx(ctx context.Context, g *errgroup.Group, cfg config.Config, st *store.Store, log *slog.Logger, noAnalytics bool, key string,
 	prepare func(context.Context, store.Config) bool) (*nginx.Applier, *nginx.Service, error) {
 	n := cfg.Nginx
 	if err := nginx.PrepareDirs(n.ConfDir); err != nil {
@@ -417,7 +436,7 @@ func startNginx(ctx context.Context, g *errgroup.Group, cfg config.Config, st *s
 			HTTPPort: n.HTTPPort, HTTPSPort: n.HTTPSPort, ProbeListen: n.ProbeListen, WorkerGID: groupID(cfg.SocketGroup),
 			AdminUpstream: AdminUpstream(cfg.RunDir), AdminDefaultServer: n.AdminDefaultServer, AdminIPs: AdminIPs(),
 			IPv6: *n.IPv6, HTTP2Directive: n.HTTP2Directive, ACMEDefaultServer: n.ACMEDefaultServer,
-			NoAnalytics: noAnalytics,
+			NoAnalytics: noAnalytics, Key: key,
 		},
 		Runner:    nginx.Runner{TestCmd: n.TestCmd, ReloadCmd: n.ReloadCmd},
 		BackupDir: cfg.BackupDir(),

@@ -100,7 +100,7 @@ func TestEditRefusesWhenHTTPBlockIsElsewhere(t *testing.T) {
 }
 
 func TestManifestUndoKeepsForeignFilesAndData(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "ngmym") // entries must be named after ngmym (ownEntry)
 	dataDir := filepath.Join(dir, "data")
 	os.MkdirAll(dataDir, 0o700)
 	m, _ := loadManifest(dataDir)
@@ -596,5 +596,37 @@ func TestPackagedInstall(t *testing.T) {
 		if e.Path == binaryPath {
 			t.Error("binary entry kept")
 		}
+	}
+}
+
+// The manifest is in a directory the service account owns: entries that do
+// not look like the installer's own are ignored, so a tampered file cannot
+// make root delete other files or users.
+func TestManifestDropsForeignEntries(t *testing.T) {
+	for e, want := range map[Entry]bool{
+		{Kind: "file", Path: "/etc/sudoers.d/ngmym"}:                                               true,
+		{Kind: "dir", Path: "/var/lib/ngmym"}:                                                      true,
+		{Kind: "unit", Path: "/etc/systemd/system/ngmym.service"}:                                  true,
+		{Kind: "user", Extra: "ngmym"}:                                                             true,
+		{Kind: "group_member", Extra: "ngmym:www-data"}:                                            true,
+		{Kind: "edit", Path: "/etc/nginx/nginx.conf", Backup: "/etc/nginx/nginx.conf.ngmym-bak-x"}: true,
+		{Kind: "file", Path: "/etc/shadow"}:                                                        false,
+		{Kind: "dir", Path: "/"}:                                                                   false,
+		{Kind: "file", Path: "/etc/ngmym/../shadow"}:                                               false,
+		{Kind: "user", Extra: "root"}:                                                              false,
+		{Kind: "group_member", Extra: "alice:sudo"}:                                                false,
+		{Kind: "edit", Path: "/etc/nginx/nginx.conf", Backup: "/etc/passwd"}:                       false,
+		{Kind: "unit", Path: "/etc/systemd/system/sshd.service"}:                                   false,
+	} {
+		if got := ownEntry(e); got != want {
+			t.Errorf("ownEntry(%+v) = %v, want %v", e, got, want)
+		}
+	}
+	// Not read through a symlink.
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "elsewhere.json"), []byte(`{"entries":[]}`), 0o600)
+	os.Symlink(filepath.Join(dir, "elsewhere.json"), manifestPath(dir))
+	if _, err := loadManifest(dir); err == nil {
+		t.Error("a symlinked manifest was read")
 	}
 }

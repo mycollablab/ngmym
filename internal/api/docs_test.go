@@ -98,11 +98,26 @@ func TestAPIPageScopes(t *testing.T) {
 	checked := 0
 	for _, m := range row.FindAllStringSubmatch(string(raw), -1) {
 		method, path, name, need := strings.ToUpper(m[1]), m[2], m[3], m[4]
+		path = strings.ReplaceAll(path, "&amp;", "&")
+		path, _, _ = strings.Cut(vars.ReplaceAllString(path, "1"), "?")
+		if need == "browser session" {
+			// Refused to any token, even one with every scope.
+			req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader("{}"))
+			req.Header.Set("Authorization", "Bearer "+token(ScopeAdmin))
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != 403 {
+				t.Errorf("%s %s (%s): documented as browser session only, but a token gets %d", method, path, name, resp.StatusCode)
+			}
+			continue
+		}
 		if !knownScope(need) {
 			continue // none, any account, client credentials, ...
 		}
-		path = strings.ReplaceAll(path, "&amp;", "&")
-		path, _, _ = strings.Cut(vars.ReplaceAllString(path, "1"), "?")
 		other := ScopeHostsRead
 		if strings.HasPrefix(need, "hosts") {
 			other = ScopeCertsRead

@@ -12,7 +12,7 @@ import (
 
 // Clustering copies the configuration between nodes as a whole: every table
 // that describes what nginx should serve and who may sign in. What belongs
-// to one node only is left out: sessions, the activity log, the history of
+// to one node only is left out: sessions, OAuth refresh tokens, the activity log, the history of
 // applied configurations, where that node's admin interface is published,
 // and the cluster membership bookkeeping of the node itself.
 
@@ -28,7 +28,10 @@ var sharedTables = []struct {
 	{name: "user_identities"},
 	{name: "oauth_clients"},
 	{name: "oauth_consents"},
-	{name: "oauth_refresh_tokens"},
+	// oauth_refresh_tokens stay on the node that issued them: they rotate on
+	// every use, and whole-table syncing would let a rotation on one node
+	// overwrite a revocation made on another. What revokes them is shared
+	// (consents, clients, users.tokens_revoked_at) and checked on refresh.
 	{name: "acme_cas"},
 	{name: "acme_accounts"},
 	{name: "dns_credentials"},

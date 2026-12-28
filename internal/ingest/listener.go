@@ -1,6 +1,7 @@
 package ingest
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -31,6 +32,11 @@ type Options struct {
 	// Observe, when set, sees every parsed row before it is enriched (with
 	// the full client address) and must not block (package bots).
 	Observe func(*analytics.Row)
+	// Key, when set, must open every line ({"k":"<key>",...}): the socket is
+	// open to nginx's worker group, and only nginx knows the key. Lines
+	// without it are dropped (they could forge traffic, or get an address
+	// banned).
+	Key string
 }
 
 // Stats are cumulative counters, safe to read from any goroutine.
@@ -39,6 +45,7 @@ type Stats struct {
 	DroppedRecv  uint64 `json:"dropped_recv"`  // parse queue full
 	DroppedParse uint64 `json:"dropped_parse"` // writer queue full
 	ParseErrors  uint64 `json:"parse_errors"`
+	Forged       uint64 `json:"forged"`    // lines without nginx's key
 	Truncated    uint64 `json:"truncated"` // lines cut off and not recoverable
 	Salvaged     uint64 `json:"salvaged"`  // lines that arrived cut off and were recovered with one long field shortened
 	RcvBufBytes  int    `json:"rcvbuf_bytes"`
@@ -58,8 +65,8 @@ type Pipeline struct {
 	pool sync.Pool
 	wg   sync.WaitGroup
 
-	rcvbuf                                                              int
-	received, droppedRecv, droppedParse, parseErrs, truncated, salvaged atomic.Uint64
+	rcvbuf                                                                      int
+	received, droppedRecv, droppedParse, parseErrs, truncated, salvaged, forged atomic.Uint64
 }
 
 // slabSize covers ordinary log lines. Longer ones (long URLs or headers) get a
@@ -247,7 +254,16 @@ func (p *Pipeline) parseLoop() {
 	if p.opt.Enrich != nil {
 		enrich = p.opt.Enrich()
 	}
+	var mark []byte
+	if p.opt.Key != "" {
+		mark = []byte(`{"k":"` + p.opt.Key + `",`)
+	}
 	for b := range p.raw {
+		if mark != nil && !keyed(*b, mark) {
+			p.forged.Add(1)
+			p.release(b)
+			continue
+		}
 		var row analytics.Row
 		salvaged, err := ParseLine(&parser, *b, &row)
 		if err != nil {
@@ -281,6 +297,7 @@ func (p *Pipeline) Stats() Stats {
 		DroppedRecv:  p.droppedRecv.Load(),
 		DroppedParse: p.droppedParse.Load(),
 		ParseErrors:  p.parseErrs.Load(),
+		Forged:       p.forged.Load(),
 		Truncated:    p.truncated.Load(),
 		Salvaged:     p.salvaged.Load(),
 		RcvBufBytes:  p.rcvbuf,
@@ -288,4 +305,11 @@ func (p *Pipeline) Stats() Stats {
 		RowQueueLen:  len(p.rows),
 		RowQueueCap:  cap(p.rows),
 	}
+}
+
+// keyed reports whether a datagram's JSON starts with nginx's key. The
+// syslog header before it is short; the key comes first in the line.
+func keyed(datagram, mark []byte) bool {
+	i := bytes.IndexByte(datagram, '{')
+	return i >= 0 && i < 256 && bytes.HasPrefix(datagram[i:], mark)
 }

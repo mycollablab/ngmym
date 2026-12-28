@@ -332,15 +332,16 @@ type RefreshToken struct {
 	ExpiresAt int64
 	UsedAt    *int64
 	Resource  string // audience of its access tokens; "" for ngmym's API
+	IssuedAt  int64  // when its family started (the user signed in)
 }
 
-func (s *Store) CreateRefreshToken(ctx context.Context, hash []byte, family, clientID string, userID int64, scopes, domains []string, expiresAt int64, resource string) error {
+func (s *Store) CreateRefreshToken(ctx context.Context, hash []byte, family, clientID string, userID int64, scopes, domains []string, expiresAt int64, resource string, issuedAt int64) error {
 	d := strings.Join(domains, ",")
 	if d == "" {
 		d = "*"
 	}
-	_, err := s.w.ExecContext(ctx, `INSERT INTO oauth_refresh_tokens (token_hash, family, client_id, user_id, scopes, domains, expires_at, created_at, resource)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, hash, family, clientID, userID, strings.Join(scopes, " "), d, expiresAt, s.unix(), resource)
+	_, err := s.w.ExecContext(ctx, `INSERT INTO oauth_refresh_tokens (token_hash, family, client_id, user_id, scopes, domains, expires_at, created_at, resource, issued_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, hash, family, clientID, userID, strings.Join(scopes, " "), d, expiresAt, s.unix(), resource, issuedAt)
 	return err
 }
 
@@ -348,15 +349,17 @@ func (s *Store) CreateRefreshToken(ctx context.Context, hash []byte, family, cli
 // family is revoked.
 var ErrTokenReused = errors.New("refresh token reused")
 
-// UseRefreshToken marks a refresh token as used and returns it. A token
-// that was used before revokes its family and returns ErrTokenReused; an
-// expired or unknown one returns ErrNotFound.
-func (s *Store) UseRefreshToken(ctx context.Context, hash []byte) (RefreshToken, error) {
+// UseRefreshToken marks a refresh token of a client as used and returns
+// it. A token that was used before revokes its family and returns
+// ErrTokenReused; an expired or unknown one, or one of another client,
+// returns ErrNotFound (and is left alone, so a client cannot burn another
+// client's token).
+func (s *Store) UseRefreshToken(ctx context.Context, hash []byte, clientID string) (RefreshToken, error) {
 	var t RefreshToken
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		var scopes, domains string
-		err := tx.QueryRowContext(ctx, `SELECT id, family, client_id, user_id, scopes, domains, expires_at, used_at, resource FROM oauth_refresh_tokens WHERE token_hash = ?`, hash).
-			Scan(&t.ID, &t.Family, &t.ClientID, &t.UserID, &scopes, &domains, &t.ExpiresAt, &t.UsedAt, &t.Resource)
+		err := tx.QueryRowContext(ctx, `SELECT id, family, client_id, user_id, scopes, domains, expires_at, used_at, resource, issued_at FROM oauth_refresh_tokens WHERE token_hash = ? AND client_id = ?`, hash, clientID).
+			Scan(&t.ID, &t.Family, &t.ClientID, &t.UserID, &scopes, &domains, &t.ExpiresAt, &t.UsedAt, &t.Resource, &t.IssuedAt)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -397,4 +400,20 @@ func (s *Store) PruneRefreshTokens(ctx context.Context) error {
 	now := s.unix()
 	_, err := s.w.ExecContext(ctx, "DELETE FROM oauth_refresh_tokens WHERE expires_at < ? OR (used_at IS NOT NULL AND used_at < ?)", now, now-86400)
 	return err
+}
+
+// PruneDynamicClients deletes clients that registered themselves through
+// the MCP address more than a day ago and that no user ever allowed. Anyone
+// can register one, so unused ones must not pile up.
+func (s *Store) PruneDynamicClients(ctx context.Context) error {
+	_, err := s.w.ExecContext(ctx, `DELETE FROM oauth_clients WHERE dynamic = 1 AND created_at < ?
+		AND client_id NOT IN (SELECT client_id FROM oauth_consents)`, s.unix()-86400)
+	return err
+}
+
+// CountDynamicClients is how many clients registered themselves.
+func (s *Store) CountDynamicClients(ctx context.Context) (int, error) {
+	var n int
+	err := s.r.QueryRowContext(ctx, "SELECT count(*) FROM oauth_clients WHERE dynamic = 1").Scan(&n)
+	return n, err
 }

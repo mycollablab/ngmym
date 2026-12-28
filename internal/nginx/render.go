@@ -61,6 +61,11 @@ type Params struct {
 	// AdminIPs are this machine's addresses, listed as names of the admin
 	// server so access by address works even when it is not the default.
 	AdminIPs []string
+	// Key proves to ngmym that a request on one of its sockets, or a line
+	// on its log socket, comes from nginx: the sockets are open to the
+	// whole nginx worker group, which other software (PHP, CGI) may share.
+	// It is only in files the workers cannot read. "" sends none.
+	Key string
 }
 
 // AdminCertDir is where the admin interface's self-signed certificate lives.

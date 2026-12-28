@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -202,7 +203,7 @@ func (s *server) setup(w http.ResponseWriter, r *http.Request, _ *identity) {
 	if !decode(w, r, &in) {
 		return
 	}
-	ctx, ip := r.Context(), "setup:"+clientIP(r)
+	ctx, ip := r.Context(), "setup:"+limitKey(clientIP(r))
 	if !s.ipLimit.Allowed(ip, s.Now()) {
 		writeError(w, http.StatusTooManyRequests, auth.ErrRateLimited.Error())
 		return
@@ -269,8 +270,13 @@ func (s *server) login(w http.ResponseWriter, r *http.Request, _ *identity) {
 	}
 	// The per-account limit is tied to the caller's address as well, so
 	// someone guessing from elsewhere cannot lock the real owner out.
-	now, ip, acc := s.Now(), "ip:"+clientIP(r), "acc:"+strings.ToLower(in.Email)+"|"+clientIP(r)
-	if !s.ipLimit.Allowed(ip, now) || !s.accLimit.Allowed(acc, now) {
+	// IPv6 addresses count per /64 (one network hands out the whole range).
+	// Across all addresses an account gets a generous overall limit, so a
+	// guesser with many addresses is slowed down too.
+	src := limitKey(clientIP(r))
+	email := strings.ToLower(in.Email)
+	now, ip, acc, all := s.Now(), "ip:"+src, "acc:"+email+"|"+src, "all:"+email
+	if !s.ipLimit.Allowed(ip, now) || !s.accLimit.Allowed(acc, now) || !s.accTotal.Allowed(all, now) {
 		writeError(w, http.StatusTooManyRequests, auth.ErrRateLimited.Error())
 		return
 	}
@@ -279,6 +285,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request, _ *identity) {
 	// ones are still being hashed.
 	s.ipLimit.Fail(ip, now)
 	s.accLimit.Fail(acc, now)
+	s.accTotal.Fail(all, now)
 	u, err := s.Store.UserByEmail(r.Context(), in.Email)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
@@ -293,6 +300,17 @@ func (s *server) login(w http.ResponseWriter, r *http.Request, _ *identity) {
 	}
 	s.accLimit.Reset(acc)
 	s.startSession(w, r, u)
+}
+
+// limitKey is the address rate limits count by: an IPv4 address, or the
+// /64 network of an IPv6 address.
+func limitKey(ip string) string {
+	a, err := netip.ParseAddr(ip)
+	if err != nil || a.Is4() || a.Is4In6() {
+		return ip
+	}
+	p, _ := a.Prefix(64)
+	return p.String()
 }
 
 func (s *server) startSession(w http.ResponseWriter, r *http.Request, u store.User) {
@@ -363,8 +381,9 @@ func (s *server) changePassword(w http.ResponseWriter, r *http.Request, id *iden
 		s.fail(w, err)
 		return
 	}
-	// Changing the password ends every session of the user, this one too.
-	if err := s.Store.SetPassword(r.Context(), id.User.ID, hash); err != nil {
+	// Changing the password ends every session and OAuth sign-in of the
+	// user, this one too. Their API tokens stay: they are not sign-ins.
+	if err := s.Store.SetPassword(r.Context(), id.User.ID, hash, false); err != nil {
 		s.fail(w, err)
 		return
 	}
@@ -488,7 +507,9 @@ func (s *server) updateUser(w http.ResponseWriter, r *http.Request, id *identity
 	if err == nil && in.Password != "" {
 		var hash string
 		if hash, err = auth.HashPassword(in.Password); err == nil {
-			err = s.Store.SetPassword(r.Context(), userID, hash) // also ends the user's sessions
+			// Ends the user's sessions and OAuth sign-ins; resetting someone
+			// else's password also revokes their API tokens.
+			err = s.Store.SetPassword(r.Context(), userID, hash, userID != id.User.ID)
 		}
 	}
 	if err != nil {

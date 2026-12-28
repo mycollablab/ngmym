@@ -25,6 +25,9 @@ type Supervisor struct {
 	Want   func(ctx context.Context) []string
 	Binary string // the ngmym binary; default os.Executable()
 	Log    *slog.Logger
+	// Key is nginx's key (nginx.Params.Key): the child checks it on what
+	// nginx sends and shows it on its requests to ngmym's admin socket.
+	Key string
 
 	kick    chan struct{}
 	restart chan struct{}
@@ -110,6 +113,15 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		// If ngmym dies without stopping it (killed hard), the child goes too:
 		// an orphan would keep the socket and answer for a stopped service.
 		c.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM}
+		// It faces the internet: give it nothing of ngmym's environment
+		// (which may hold an admin password or other secrets).
+		c.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C.UTF-8"}
+		if s.Key != "" {
+			c.Env = append(c.Env, KeyEnv+"="+s.Key) // not in the arguments, which anyone can list
+		}
+		if tz := os.Getenv("TZ"); tz != "" {
+			c.Env = append(c.Env, "TZ="+tz)
+		}
 		out, _ := c.StdoutPipe()
 		c.Stderr = c.Stdout
 		if err := c.Start(); err != nil {
@@ -176,6 +188,10 @@ func exitedOrNil(ch chan error, cmd *exec.Cmd) chan error {
 // the child's own level and message (it logs in slog's text format).
 func (s *Supervisor) relay(r io.Reader) {
 	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64<<10), 1<<20)
+	// Whatever happens to the scanner, keep reading: a child that cannot
+	// write its log would block.
+	defer io.Copy(io.Discard, r)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if line == "" {

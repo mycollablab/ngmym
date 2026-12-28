@@ -5,7 +5,14 @@
   // Sign-in through identity providers, and a message one may have sent back.
   let providers = $state<{ id: string; label: string }[]>([]);
   get<{ id: string; label: string }[]>('/api/v1/auth/providers/public').then((p) => (providers = p)).catch(() => {});
-  const providerError = route.path === '/login' ? (route.query.get('error') ?? '') : '';
+  // The server seals the message it sends here (a link cannot put its own
+  // text on this page); ask it what the message says.
+  const sealedError = route.path === '/login' ? (route.query.get('error') ?? '') : '';
+  let providerError = $state('');
+  if (sealedError)
+    get<{ message: string }>(`/api/v1/auth/signin-error?e=${encodeURIComponent(sealedError)}`)
+      .then((r) => (providerError = r.message))
+      .catch(() => (providerError = 'Signing in through the identity provider failed.'));
   // An application's authorization request continues after signing in.
   const returnTo = route.path === '/authorize' ? location.hash : '#/';
   const startURL = (id: string) => `/auth/oidc/${encodeURIComponent(id)}/start?return=${encodeURIComponent(returnTo)}`;

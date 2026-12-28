@@ -373,13 +373,21 @@ type gqlCached struct {
 	expires time.Time
 }
 
+// charge takes one resolver from the request's budget.
+func charge(ctx context.Context) error {
+	if b, _ := ctx.Value(budgetKey{}).(*resolverBudget); b != nil && b.left.Add(-1) < 0 {
+		return fmt.Errorf("this request asks for more than %d analytics fields; split it up", maxResolversPerRequest)
+	}
+	return nil
+}
+
 // run is the common path of every analytics resolver: charge the request's
 // budget, build the filter with the same rules as the REST API, and reuse a
 // result computed in the last five seconds for the same question.
 func gqlRun[T any](r *gqlRoot, ctx context.Context, name string, f *gqlFilter, extra any, fn func(analytics.Filter) (T, error)) (T, error) {
 	var zero T
-	if b, _ := ctx.Value(budgetKey{}).(*resolverBudget); b != nil && b.left.Add(-1) < 0 {
-		return zero, fmt.Errorf("this request asks for more than %d analytics fields; split it up", maxResolversPerRequest)
+	if err := charge(ctx); err != nil {
+		return zero, err
 	}
 	v := url.Values{}
 	if f != nil {
@@ -623,15 +631,25 @@ func (r *gqlRoot) Requests(ctx context.Context, args struct {
 	})
 }
 
-func (r *gqlRoot) Ingest() gqlIngest {
+func (r *gqlRoot) Ingest(ctx context.Context) (gqlIngest, error) {
+	if err := charge(ctx); err != nil {
+		return gqlIngest{}, err
+	}
+	// Server-wide counters: only for those who see every host.
+	if id := identityFrom(ctx); id == nil || !id.all() {
+		return gqlIngest{}, errors.New("ingest counters cover every host; your account is limited to some")
+	}
 	in, w := r.s.IngestStats(), r.s.WriterStats()
 	u := func(n uint64) BigInt { return BigInt(n) }
 	return gqlIngest{DatagramsReceived: u(in.Received), DroppedReceive: u(in.DroppedRecv), DroppedParse: u(in.DroppedParse),
 		ParseErrors: u(in.ParseErrors), Truncated: u(in.Truncated), RowsAppended: u(w.RowsAppended), RowsLost: u(w.RowsLost),
-		RowsOutOfRange: u(w.RowsOutOfRange), FlushErrors: u(w.FlushErrors), LastFlushMs: w.LastFlushMS, RowsPerSecond: w.RowsPerSecond}
+		RowsOutOfRange: u(w.RowsOutOfRange), FlushErrors: u(w.FlushErrors), LastFlushMs: w.LastFlushMS, RowsPerSecond: w.RowsPerSecond}, nil
 }
 
 func (r *gqlRoot) Hosts(ctx context.Context) ([]gqlHost, error) {
+	if err := charge(ctx); err != nil {
+		return nil, err
+	}
 	hosts, err := r.s.Store.ListProxyHosts(ctx)
 	if err != nil {
 		r.s.Log.Error("graphql hosts failed", "err", err)
@@ -706,6 +724,8 @@ func (s *server) guardQuery(h handler) http.Handler {
 			writeError(w, http.StatusUnauthorized, "authentication required")
 		case !id.ViaToken && r.Header.Get(csrfHeader) == "":
 			writeError(w, http.StatusForbidden, "missing "+csrfHeader+" header")
+		case mcpRefusal(id, r) != "":
+			writeError(w, http.StatusForbidden, mcpRefusal(id, r))
 		case !id.can(RoleAnalytics):
 			writeError(w, http.StatusForbidden, "your account cannot view analytics")
 		default:

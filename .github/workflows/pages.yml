@@ -32,7 +32,7 @@ jobs:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Build the apt repository from the releases
         env:
           GH_TOKEN: ${{ github.token }}
@@ -62,9 +62,9 @@ jobs:
             || { echo "::error::the key in APT_SIGNING_KEY is not the one in site/apt/ngmym.asc"; exit 1; }
           command -v apt-ftparchive >/dev/null || { sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends apt-utils; }
           deploy/deb/apt-repo.sh "$debs" site/apt "$key"
-      - uses: actions/configure-pages@v6
-      - uses: actions/upload-pages-artifact@v5
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
         with:
           path: site
       - id: deploy
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5

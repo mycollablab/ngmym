@@ -3,8 +3,68 @@
 What changed for people who use ngmym. Releases are tags on GitHub; the
 binaries are attached to each release.
 
-## Unreleased
+## v0.1.12
 
+Security release, after a review of the app, the MCP service, the project
+site and the release pipeline.
+
+Please note when upgrading:
+
+- **Tokens and OAuth applications can no longer manage their user's account**
+  (API tokens, linked sign-in accounts, authorized applications, password).
+  Do that in the browser. Reading `/api/v1/auth/me`, settings and scopes
+  still works with a token.
+- **OAuth clients only get scopes an administrator allowed them**, refresh
+  tokens (`offline_access`) included. Add `offline_access` to a client that
+  needs refresh tokens.
+- **Users who are not administrators can no longer point a proxy host or a
+  stream at this machine** (127.0.0.1, ::1, localhost) or at link-local
+  addresses such as 169.254.169.254. Existing hosts keep working; an
+  administrator can still set such backends.
+- **Automatic bans now apply only to the host that made them.** Manual bans
+  still apply everywhere, now also to the admin interface and the MCP
+  service; automatic bans no longer do. IPv6 addresses are banned by /64.
+- **The MCP service has three tools:** `config` (read), `config_write`
+  (change; clients ask before using it) and `analytics`. Changing where a
+  site's traffic goes needs `confirm=true`. Assistants pick up the new tools
+  on their next connection.
+- **In a cluster, OAuth refresh tokens now work on the node that issued them**
+  (an application that refreshes at another node signs in again).
+- **Releases are signed.** `get.sh` and the browser upgrade check the
+  signature of `SHA256SUMS` (with `gpgv`); releases before v0.1.12 have none
+  (`NGMYM_SKIP_SIGNATURE=1` for get.sh). The browser upgrade never installs
+  an older release.
+- `Host` can no longer be set as a custom header.
+
+Also:
+
+- nginx proves itself to ngmym with a per-install key on ngmym's sockets
+  (admin, bot challenge, MCP, access log), which are open to nginx's worker
+  group and so to other software that may share it (PHP, CGI). The
+  installer no longer lets that group read the rendered configuration.
+- ngmym's local TCP port refuses requests a proxy host forwards to it.
+- Changing a password ends the user's OAuth sign-ins as well as their
+  sessions; an administrator resetting someone's password also revokes
+  their API tokens.
+- Login limits count IPv6 addresses per /64 and cap failed attempts per
+  account overall.
+- Messages on the sign-in page come only from the server (a link can no
+  longer put its own text there).
+- Applications that registered themselves through the MCP address: the
+  consent screen says so and shows the full return address, a bad request
+  no longer redirects, unused ones are removed after a day.
+- MCP: analytics results are marked as untrusted data for the assistant;
+  expired tokens get 401 (clients refresh) instead of an error; queries are
+  limited in number and size; optional "Only single sign-on at this
+  address"; an access list without address rules can no longer guard it.
+- Fix: analytics across the nodes of a cluster (`?nodes=`) were refused for
+  everyone; they work again, with the caller's own limits.
+- Fix: expired OAuth refresh tokens were never cleaned up.
+- Bot challenge paths match regardless of case.
+- The install manifest and upgrade status files are handled safely by root;
+  the NPM importer only reads certificates inside the folder it is given.
+- Dependency updates wait a week before Dependabot proposes them, and only
+  patch updates merge on their own; GitHub Actions are pinned to commits.
 - Analytics: in the "Stopped by bot protection" panel, long reasons no longer
   push the request counts out of view.
 - The project site, README, API page and Postman collection cover bot

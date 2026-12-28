@@ -293,17 +293,21 @@ func (im *importer) certificates() error {
 			}
 		}
 		letsEncrypt := c.str("provider") == "letsencrypt"
-		var dir string
+		var dir, base, rel string
 		switch {
 		case letsEncrypt && im.opt.LetsEncryptDir != "":
-			dir = filepath.Join(im.opt.LetsEncryptDir, "live", fmt.Sprintf("npm-%d", id))
+			base, rel = im.opt.LetsEncryptDir, filepath.Join("live", fmt.Sprintf("npm-%d", id))
 		case !letsEncrypt && im.opt.CustomSSLDir != "":
-			dir = filepath.Join(im.opt.CustomSSLDir, fmt.Sprintf("npm-%d", id))
+			base, rel = im.opt.CustomSSLDir, fmt.Sprintf("npm-%d", id)
 		}
 		var chain, key []byte
-		if dir != "" {
-			chain, _ = os.ReadFile(filepath.Join(dir, "fullchain.pem"))
-			key, _ = os.ReadFile(filepath.Join(dir, "privkey.pem"))
+		if base != "" {
+			dir = filepath.Join(base, rel)
+			// Inside the given directory only: certbot's live/ files are
+			// symlinks into archive/, which is fine, but a link out of the
+			// folder (to a host key, say) is not followed.
+			chain, _ = readInside(base, filepath.Join(rel, "fullchain.pem"))
+			key, _ = readInside(base, filepath.Join(rel, "privkey.pem"))
 		}
 		haveFiles := len(chain) > 0 && len(key) > 0
 
@@ -679,4 +683,19 @@ func (r *Report) Print(w io.Writer) {
 			fmt.Fprintln(w, "  - "+s)
 		}
 	}
+}
+
+// readInside reads a file below base without leaving it, symlinks included.
+func readInside(base, rel string) ([]byte, error) {
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	f, err := root.Open(rel)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, 1<<20))
 }

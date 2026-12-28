@@ -44,7 +44,7 @@ func adminServerRules() string {
 	line("server_tokens off;")
 	line(`if ($request_method !~ ^(%s)$) { return 405; }`, adminAllowedMethods)
 	line("set $ngmym_block \"\";")
-	line("if ($ngmym_banned) { set $ngmym_block banned; return 403; }")
+	line("%s", BanCheck(0))
 	line("if ($ngmym_probe) { set $ngmym_block probe; return 444; }")
 	line(`if ($ngmym_bot_cat ~ "^(%s)$") { set $ngmym_block "bot:$ngmym_bot_cat"; return 403; }`, strings.Join(adminBlockedBots, "|"))
 	line("limit_req zone=ngmym_admin burst=%d nodelay;", adminBurst)
@@ -92,7 +92,7 @@ func AdminProtection() []ProtectionItem {
 		{"Response headers", "nginx version", "Hidden (server_tokens off)."},
 		{"Bot protection", "Blocked bot types", "No User-Agent, vulnerability scanners, AI crawlers, SEO crawlers, search engines, link previews, other bots. Scripts and HTTP libraries are allowed (API clients, Prometheus, cluster nodes)."},
 		{"Bot protection", "Probe paths", "Requests for /.env, /.git/, /wp-login.php and similar are dropped."},
-		{"Bot protection", "Banned addresses", "Addresses banned by hosts with automatic bans are refused here too."},
+		{"Bot protection", "Banned addresses", "Addresses an administrator banned are refused here. Automatic bans apply only to the host that made them."},
 		{"Rate limits", "Sign-in and tokens", fmt.Sprintf("%d per minute per address (burst %d): sign-in, setup, OAuth token, identity provider sign-in. ngmym also locks out repeated wrong passwords.", adminAuthRate, adminAuthBurst)},
 		{"Rate limits", "Everything else", fmt.Sprintf("%d requests per second per address (burst %d).", adminRate, adminBurst)},
 		{"Requests", "Methods", "Only " + strings.ReplaceAll(adminAllowedMethods, "|", ", ") + "; others get 405."},

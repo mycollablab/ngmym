@@ -62,7 +62,7 @@
   <div class="two">
     <div>
       <h3>For a user</h3>
-      <p>Authorization code with PKCE (S256, required). The user signs in to ngmym and allows the scopes on a consent screen; the application gets at most what the user's roles allow. Ask for <code>offline_access</code> for a refresh token (30 days, replaced on every use; a reused one ends the whole chain) and <code>openid profile email</code> for an id_token and <code>/oauth/userinfo</code>.</p>
+      <p>Authorization code with PKCE (S256, required). The user signs in to ngmym and allows the scopes on a consent screen; the application gets at most what the user's roles allow. Ask for <code>offline_access</code> for a refresh token (only if an administrator allowed the client that scope) (30 days, replaced on every use; a reused one ends the whole chain) and <code>openid profile email</code> for an id_token and <code>/oauth/userinfo</code>.</p>
     </div>
     <div>
       <h3>For a machine</h3>
@@ -75,7 +75,7 @@
 
 <section id="mcp">
   <h2>MCP service</h2>
-  <p>ngmym can publish an MCP server at a name of its own, such as <code>https://mcp.example.com/mcp</code>, for AI assistants like Claude and ChatGPT. It has two tools: <b>config</b> lists, reads, creates and changes proxy hosts and turns them on or off (it never deletes one), and <b>analytics</b> queries the GraphQL API, returning large results as download links valid 10 minutes.</p>
+  <p>ngmym can publish an MCP server at a name of its own, such as <code>https://mcp.example.com/mcp</code>, for AI assistants like Claude and ChatGPT. It has three tools: <b>config</b> lists and reads proxy hosts, <b>config_write</b> creates and changes them and turns them on or off (it never deletes one), and <b>analytics</b> queries the GraphQL API, returning large results as download links valid 10 minutes.</p>
   <p>Clients register themselves at that address (RFC 7591) and people sign in there with OAuth; tokens are bound to the MCP address (RFC 8707), need the <code>mcp</code> scope, and only reach proxy hosts and analytics. Turn it on under <b>Server, MCP service</b>, or with <code>PUT /api/v1/mcp</code>.</p>
 </section>
 
@@ -148,7 +148,7 @@
 <!-- reference:start -->
 <section id="reference">
   <h2>Endpoint reference</h2>
-  <p class="gdesc">The Postman collection has an example body for every request that takes one. Paths in braces are ids. "Needs" is the scope a token must carry (a browser session has the scopes of its user's roles); "admin" also needs an administrator.</p>
+  <p class="gdesc">The Postman collection has an example body for every request that takes one. Paths in braces are ids. "Needs" is the scope a token must carry (a browser session has the scopes of its user's roles); "admin" also needs an administrator; "browser session" routes refuse tokens.</p>
   <nav class="toc" aria-label="Groups"><a href="#proxy-hosts">Proxy hosts</a>
     <a href="#redirection-hosts">Redirection hosts</a>
     <a href="#404-hosts">404 hosts</a>
@@ -299,13 +299,13 @@
 <tr><td class="ep"><span class="m put">PUT</span><code>/api/v1/oauth/clients/{client_ref}</code></td><td><b>Change an application</b> Administrators only. Narrower rights apply at once: its refresh tokens and consents are dropped. enabled false ends its tokens.</td><td class="lv">admin</td></tr>
 <tr><td class="ep"><span class="m post">POST</span><code>/api/v1/oauth/clients/{client_ref}/secret</code></td><td><b>New client secret</b> Administrators only. The old secret stops working at once; the new one is shown once.</td><td class="lv">admin</td></tr>
 <tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/oauth/clients/{client_ref}</code></td><td><b>Delete an application</b> Administrators only. Its tokens stop working at once.</td><td class="lv">admin</td></tr>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/oauth/consents</code></td><td><b>Your authorized applications</b> Applications you allowed, with the scopes.</td><td class="lv">any account</td></tr>
-<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/oauth/consents/{client_id}</code></td><td><b>Withdraw an application</b> From a signed-in session. Ends its refresh tokens; it has to ask again.</td><td class="lv">any account</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/oauth/consents</code></td><td><b>Your authorized applications</b> Applications you allowed, with the scopes.</td><td class="lv">browser session</td></tr>
+<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/oauth/consents/{client_id}</code></td><td><b>Withdraw an application</b> From a signed-in session. Ends its refresh tokens; it has to ask again.</td><td class="lv">browser session</td></tr>
 <tr><td class="ep"><span class="m get">GET</span><code>/api/v1/auth/providers</code></td><td><b>Identity providers</b> Administrators only. Client secrets are never returned (has_secret says whether one is set). callback is the address to register at the provider.</td><td class="lv">admin</td></tr>
 <tr><td class="ep"><span class="m put">PUT</span><code>/api/v1/auth/providers</code></td><td><b>Set identity providers</b> Administrators only. Replaces the list. Leave client_secret out to keep the one stored. A first sign-in creates an account without roles.</td><td class="lv">admin</td></tr>
 <tr><td class="ep"><span class="m get">GET</span><code>/api/v1/auth/providers/public</code></td><td><b>Sign-in options</b> The enabled providers, as the sign-in page shows them. No sign-in needed.</td><td class="lv">none</td></tr>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/auth/identities</code></td><td><b>Your sign-in methods</b> Your linked provider accounts, and whether you have a password.</td><td class="lv">any account</td></tr>
-<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/auth/identities/{identity_id}</code></td><td><b>Unlink a provider account</b> From a signed-in session. Refused (409) for the only way into an account without a password.</td><td class="lv">any account</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/auth/identities</code></td><td><b>Your sign-in methods</b> Your linked provider accounts, and whether you have a password.</td><td class="lv">browser session</td></tr>
+<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/auth/identities/{identity_id}</code></td><td><b>Unlink a provider account</b> From a signed-in session. Refused (409) for the only way into an account without a password.</td><td class="lv">browser session</td></tr>
 <tr><td class="ep"><span class="m get">GET</span><code>/api/v1/identities</code></td><td><b>All linked accounts</b> Administrators only.</td><td class="lv">admin</td></tr>
 </tbody></table></div></section>
 <section class="group" id="mcp-service"><h3>MCP service</h3>
@@ -321,8 +321,8 @@
 <tr><td class="ep"><span class="m put">PUT</span><code>/api/v1/settings</code></td><td><b>Change analytics retention</b> Administrators only.</td><td class="lv">admin</td></tr>
 <tr><td class="ep"><span class="m get">GET</span><code>/api/v1/admin-site</code></td><td><b>Admin interface</b> Where the admin interface is served and who may reach it.</td><td class="lv">nginx:read</td></tr>
 <tr><td class="ep"><span class="m put">PUT</span><code>/api/v1/admin-site</code></td><td><b>Change the admin interface</b> Administrators only. open true lets any address in; otherwise access_list_id names the access list whose addresses may (null: private networks). A change that would shut out your own address is refused.</td><td class="lv">admin</td></tr>
-<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/tokens</code></td><td><b>List API tokens</b> </td><td class="lv">any account</td></tr>
-<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/tokens/{token_id}</code></td><td><b>Delete an API token</b> Take the id from the list.</td><td class="lv">any account</td></tr>
+<tr><td class="ep"><span class="m get">GET</span><code>/api/v1/tokens</code></td><td><b>List API tokens</b> </td><td class="lv">browser session</td></tr>
+<tr><td class="ep"><span class="m delete">DELETE</span><code>/api/v1/tokens/{token_id}</code></td><td><b>Delete an API token</b> Take the id from the list.</td><td class="lv">browser session</td></tr>
 <tr><td class="ep"><span class="m get">GET</span><code>/api/v1/users</code></td><td><b>List users</b> Administrators only.</td><td class="lv">admin</td></tr>
 <tr><td class="ep"><span class="m post">POST</span><code>/api/v1/users</code></td><td><b>Add a user</b> roles: config_read, config_write, analytics, mcp (use the MCP service). scope limits the account to domains; leave it empty for everything.</td><td class="lv">admin</td></tr>
 <tr><td class="ep"><span class="m put">PUT</span><code>/api/v1/users/{user_id}</code></td><td><b>Change a user</b> disabled true also ends the account&#x27;s sessions and tokens.</td><td class="lv">admin</td></tr>
@@ -337,9 +337,9 @@
 <p class="gdesc">What the web interface uses instead of a token: a session cookie. Every request that changes something must then carry the header X-Requested-With (any value). Scripts should use a token.</p>
 <div class="tablewrap"><table><thead><tr><th>Request</th><th>What it does</th><th>Needs</th></tr></thead><tbody>
 <tr><td class="ep"><span class="m post">POST</span><code>/api/v1/auth/login</code></td><td><b>Sign in</b> Sets the session cookie.</td><td class="lv">none</td></tr>
-<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/tokens</code></td><td><b>Create an API token</b> Only possible from a signed-in session, not with another token. The token is shown once, in this answer. scopes is a space-separated list (see Scopes), at most what your roles allow; &quot;read&quot; (everything you can see) and &quot;write&quot; (everything you can do) still work. domains limits the token to some domains.</td><td class="lv">any account</td></tr>
-<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/auth/password</code></td><td><b>Change your password</b> </td><td class="lv">any account</td></tr>
-<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/auth/logout</code></td><td><b>Sign out</b> </td><td class="lv">any account</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/tokens</code></td><td><b>Create an API token</b> Only possible from a signed-in session, not with another token. The token is shown once, in this answer. scopes is a space-separated list (see Scopes), at most what your roles allow; &quot;read&quot; (everything you can see) and &quot;write&quot; (everything you can do) still work. domains limits the token to some domains.</td><td class="lv">browser session</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/auth/password</code></td><td><b>Change your password</b> </td><td class="lv">browser session</td></tr>
+<tr><td class="ep"><span class="m post">POST</span><code>/api/v1/auth/logout</code></td><td><b>Sign out</b> </td><td class="lv">browser session</td></tr>
 </tbody></table></div></section>
 </section>
 <!-- reference:end -->

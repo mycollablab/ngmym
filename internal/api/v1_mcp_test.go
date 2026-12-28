@@ -214,6 +214,14 @@ func TestMCPService(t *testing.T) {
 		t.Fatalf("no token: %d %q", resp.StatusCode, resp.Header.Get("WWW-Authenticate"))
 	}
 	resp.Body.Close()
+	// An expired or unknown token: 401 as well (not 500), so clients refresh.
+	req, _ := http.NewRequest("POST", mcpSrv.URL+"/mcp", strings.NewReader(`{}`))
+	req.Header.Set("Authorization", "Bearer eyJhbGciOiJFUzI1NiJ9.e30.c2ln")
+	resp, _ = http.DefaultClient.Do(req)
+	if resp.StatusCode != 401 || !strings.Contains(resp.Header.Get("WWW-Authenticate"), "invalid_token") {
+		t.Fatalf("bad token: %d %q", resp.StatusCode, resp.Header.Get("WWW-Authenticate"))
+	}
+	resp.Body.Close()
 	resp, _ = http.Get(mcpSrv.URL + "/.well-known/oauth-protected-resource")
 	var prm map[string]any
 	json.NewDecoder(resp.Body).Decode(&prm)
@@ -230,7 +238,7 @@ func TestMCPService(t *testing.T) {
 	}
 	defer sess.Close()
 	tools, err := sess.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 2 {
+	if err != nil || len(tools.Tools) != 3 {
 		t.Fatalf("tools: %v %v", err, tools)
 	}
 	listing, _ := json.Marshal(tools)
@@ -249,7 +257,15 @@ func TestMCPService(t *testing.T) {
 	if isErr || !strings.Contains(out, "app.example.com -> http://10.0.0.1:80") {
 		t.Fatalf("list: %q", out)
 	}
-	out, isErr = call("config", map[string]any{"action": "create", "host": map[string]any{"domains": []string{"shop.example.com"}, "upstreams": []map[string]any{{"host": "10.0.0.9", "port": 8080}}}})
+	newHost := map[string]any{"domains": []string{"shop.example.com"}, "upstreams": []map[string]any{{"host": "10.0.0.9", "port": 8080}}}
+	if out, isErr = call("config", map[string]any{"action": "create", "host": newHost}); !isErr {
+		t.Fatalf("the read-only config tool created a host: %q", out)
+	}
+	// Where traffic goes changes only with confirm (the user asked for it).
+	if out, isErr = call("config_write", map[string]any{"action": "create", "host": newHost}); !isErr || !strings.Contains(out, "confirm") {
+		t.Fatalf("create without confirm: %q", out)
+	}
+	out, isErr = call("config_write", map[string]any{"action": "create", "host": newHost, "confirm": true})
 	if isErr || !strings.HasPrefix(out, "created host") {
 		t.Fatalf("create: %q", out)
 	}
@@ -261,18 +277,18 @@ func TestMCPService(t *testing.T) {
 			shop = h
 		}
 	}
-	out, isErr = call("config", map[string]any{"action": "update", "id": shop.ID, "host": map[string]any{"options": map[string]any{"gzip": true}, "websockets": true}})
+	out, isErr = call("config_write", map[string]any{"action": "update", "id": shop.ID, "host": map[string]any{"options": map[string]any{"gzip": true}, "websockets": true}})
 	if isErr || !strings.Contains(out, "updated") {
 		t.Fatalf("update: %q", out)
 	}
-	if out, isErr = call("config", map[string]any{"action": "disable", "id": shop.ID}); isErr {
+	if out, isErr = call("config_write", map[string]any{"action": "disable", "id": shop.ID}); isErr {
 		t.Fatalf("disable: %q", out)
 	}
 	admin.do("GET", "/api/v1/proxy-hosts/"+itoa(shop.ID), nil, &shop)
 	if shop.Enabled || !shop.Websockets || shop.Options.Gzip == nil || !*shop.Options.Gzip {
 		t.Errorf("after update and disable: enabled %v websockets %v gzip %v", shop.Enabled, shop.Websockets, shop.Options.Gzip)
 	}
-	if out, isErr = call("config", map[string]any{"action": "delete", "id": shop.ID}); !isErr {
+	if out, isErr = call("config_write", map[string]any{"action": "delete", "id": shop.ID}); !isErr {
 		t.Errorf("delete was not refused: %q", out)
 	}
 	out, _ = call("config", map[string]any{"action": "get", "id": shop.ID})
@@ -281,6 +297,10 @@ func TestMCPService(t *testing.T) {
 	}
 	if out, _ = call("config", map[string]any{"action": "schema"}); !strings.Contains(out, "upstreams") {
 		t.Errorf("schema: %q", out)
+	}
+	// Analytics data is framed as untrusted (visitors choose paths and user agents).
+	if out, isErr = call("analytics", map[string]any{"action": "query", "query": "{hosts{id domains}}"}); isErr || !strings.Contains(out, "<untrusted-data>") {
+		t.Errorf("query result not framed: %q", out)
 	}
 	if out, _ = call("analytics", map[string]any{"action": "guide"}); !strings.Contains(out, "Dimension:") || !strings.Contains(out, "BLOCKED") {
 		t.Errorf("guide lacks the enums from the schema: %q", out)

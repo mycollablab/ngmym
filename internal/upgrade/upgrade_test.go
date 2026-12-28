@@ -35,6 +35,8 @@ func github(t *testing.T, version string, tamper bool) {
 		switch r.PathValue("file") {
 		case "SHA256SUMS":
 			fmt.Fprintf(w, "%s  %s\n%s  ngmym-other\n", hex.EncodeToString(sum[:]), AssetName(false), strings.Repeat("0", 64))
+		case "SHA256SUMS.asc":
+			fmt.Fprint(w, "signed by the release key")
 		case AssetName(false):
 			w.Write(served)
 		default:
@@ -42,9 +44,17 @@ func github(t *testing.T, version string, tamper bool) {
 		}
 	})
 	srv := httptest.NewServer(mux)
-	oldAPI, oldDL := apiBase, downloadBase
+	oldAPI, oldDL, oldVerify := apiBase, downloadBase, verify
 	apiBase, downloadBase = srv.URL, srv.URL
-	t.Cleanup(func() { srv.Close(); apiBase, downloadBase = oldAPI, oldDL })
+	// The real check is in signing_test.go; here a signature is good when
+	// it says so.
+	verify = func(_ context.Context, _, sig []byte) error {
+		if string(sig) != "signed by the release key" {
+			return errors.New("bad signature")
+		}
+		return nil
+	}
+	t.Cleanup(func() { srv.Close(); apiBase, downloadBase, verify = oldAPI, oldDL, oldVerify })
 }
 
 func TestLatestAndNewer(t *testing.T) {
@@ -121,6 +131,10 @@ func TestRun(t *testing.T) {
 	}
 
 	github(t, "v0.3.0", false)
+	// Never down to an older release.
+	if err := Run(ctx, opts("v0.4.0")); err == nil || !strings.Contains(err.Error(), "older") || installed != "" {
+		t.Fatalf("downgrade: %v, installed %q", err, installed)
+	}
 	// Already there: nothing is downloaded or installed.
 	if err := Run(ctx, opts("v0.3.0")); err != nil || installed != "" {
 		t.Fatalf("already current: %v, installed %q", err, installed)

@@ -22,14 +22,16 @@ type User struct {
 	Scope     []string `json:"scope"`
 	Disabled  bool     `json:"disabled"`
 	CreatedAt int64    `json:"created_at"`
+	// TokensRevokedAt: OAuth sign-ins that started earlier are refused.
+	TokensRevokedAt int64 `json:"-"`
 }
 
-const userCols = "id, email, name, password_hash, is_admin, disabled, created_at, roles, scope"
+const userCols = "id, email, name, password_hash, is_admin, disabled, created_at, roles, scope, tokens_revoked_at"
 
 func scanUser(row interface{ Scan(...any) error }) (User, error) {
 	var u User
 	var roles, scope string
-	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.PasswordHash, &u.IsAdmin, &u.Disabled, &u.CreatedAt, &roles, &scope)
+	err := row.Scan(&u.ID, &u.Email, &u.Name, &u.PasswordHash, &u.IsAdmin, &u.Disabled, &u.CreatedAt, &roles, &scope, &u.TokensRevokedAt)
 	u.Roles, u.Scope = splitList(roles), splitList(scope)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, ErrNotFound
@@ -194,13 +196,26 @@ func (s *Store) DeleteUser(ctx context.Context, id int64) error {
 	})
 }
 
-func (s *Store) SetPassword(ctx context.Context, id int64, hash string) error {
+// SetPassword changes a user's password and ends their sessions and OAuth
+// sign-ins (refresh tokens, here and, through tokens_revoked_at, on every
+// node). revokeTokens also deletes their API tokens (an administrator
+// resetting someone else's password, typically after a compromise).
+func (s *Store) SetPassword(ctx context.Context, id int64, hash string, revokeTokens bool) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, "UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?", hash, s.unix(), id); err != nil {
+		now := s.unix()
+		if _, err := tx.ExecContext(ctx, "UPDATE users SET password_hash = ?, updated_at = ?, tokens_revoked_at = ? WHERE id = ?", hash, now, now+1, id); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, "DELETE FROM sessions WHERE user_id = ?", id)
-		return err
+		qs := []string{"DELETE FROM sessions WHERE user_id = ?", "DELETE FROM oauth_refresh_tokens WHERE user_id = ?"}
+		if revokeTokens {
+			qs = append(qs, "DELETE FROM api_tokens WHERE user_id = ?")
+		}
+		for _, q := range qs {
+			if _, err := tx.ExecContext(ctx, q, id); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
@@ -216,7 +231,7 @@ func (s *Store) CreateSession(ctx context.Context, idHash []byte, userID, expire
 // SessionUser returns the enabled user owning a live session.
 func (s *Store) SessionUser(ctx context.Context, idHash []byte) (User, error) {
 	return scanUser(s.r.QueryRowContext(ctx,
-		`SELECT u.id, u.email, u.name, u.password_hash, u.is_admin, u.disabled, u.created_at, u.roles, u.scope
+		`SELECT `+prefixed("u.", userCols)+`
 		 FROM sessions s JOIN users u ON u.id = s.user_id
 		 WHERE s.id_hash = ? AND s.expires_at > ? AND u.disabled = 0`, idHash, s.unix()))
 }
@@ -337,7 +352,7 @@ func (s *Store) TokenAccess(ctx context.Context, hash []byte) (User, string, []s
 		return User{}, "", nil, err
 	}
 	u, err := scanUser(s.r.QueryRowContext(ctx,
-		`SELECT u.id, u.email, u.name, u.password_hash, u.is_admin, u.disabled, u.created_at, u.roles, u.scope
+		`SELECT `+prefixed("u.", userCols)+`
 		 FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.id = ? AND u.disabled = 0`, id))
 	if err != nil {
 		return User{}, "", nil, err

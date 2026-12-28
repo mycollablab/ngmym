@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/mycollablab/ngmym/internal/store"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -75,17 +77,67 @@ func (s *server) analyticsLocal(ctx context.Context, id *identity, method, targe
 	return rec.status, rec.body.Bytes()
 }
 
-// AnalyticsAs is analyticsLocal for a user known by id: what another node of
-// the cluster calls. The user's role and domain scope apply here as they do
-// everywhere (users are part of the shared configuration).
-func (s *server) AnalyticsAs(ctx context.Context, userID int64, method, target string, body []byte) (int, []byte) {
-	u, err := s.Store.UserByID(ctx, userID)
-	if err != nil || u.Disabled {
-		return http.StatusForbidden, []byte(`{"error":"unknown or disabled account"}`)
+// fedCaller is who asks another node of the cluster for analytics: the same
+// credential, rebuilt there with no more than it has here.
+type fedCaller struct {
+	Kind     string   `json:"kind"`
+	UserID   int64    `json:"user_id"`
+	ClientID string   `json:"client_id,omitempty"`
+	Scopes   []string `json:"scopes"`
+	Limit    []string `json:"limit,omitempty"`
+	MCP      bool     `json:"mcp,omitempty"`
+}
+
+func callerOf(id *identity) json.RawMessage {
+	c := fedCaller{Kind: id.Kind, UserID: id.User.ID, ClientID: id.ClientID, Limit: id.limit, MCP: id.mcp}
+	for sc, ok := range id.scopes {
+		if ok {
+			c.Scopes = append(c.Scopes, sc)
+		}
 	}
-	id := &identity{User: u}
+	slices.Sort(c.Scopes)
+	b, _ := json.Marshal(c)
+	return b
+}
+
+// AnalyticsAs is analyticsLocal for a caller from another node. The user
+// (or client) is looked up here, so a disabled account or client is
+// refused, and the caller keeps at most the scopes and the domain limit it
+// had where it asked: a domain-limited token stays limited on every node.
+func (s *server) AnalyticsAs(ctx context.Context, raw json.RawMessage, method, target string, body []byte) (int, []byte) {
+	refuse := func(msg string) (int, []byte) {
+		b, _ := json.Marshal(map[string]string{"error": msg})
+		return http.StatusForbidden, b
+	}
+	var c fedCaller
+	if json.Unmarshal(raw, &c) != nil {
+		return refuse("bad request")
+	}
+	var id *identity
+	switch c.Kind {
+	case "client":
+		cl, err := s.Store.OAuthClient(ctx, c.ClientID)
+		if err != nil || !cl.Enabled {
+			return refuse("unknown or disabled client")
+		}
+		stand := store.User{ID: 0, Name: cl.Name, Email: "client:" + cl.ClientID, IsAdmin: true, Scope: []string{"*"}}
+		id = newIdentity(stand, "client", cl.ClientID, c.Scopes, c.Limit)
+	case "session", "token", "oauth":
+		u, err := s.Store.UserByID(ctx, c.UserID)
+		if err != nil || u.Disabled {
+			return refuse("unknown or disabled account")
+		}
+		id = newIdentity(u, c.Kind, c.ClientID, c.Scopes, c.Limit)
+		id.ViaToken = c.Kind != "session"
+	default:
+		return refuse("bad request")
+	}
+	id.mcp = c.MCP
+	if c.MCP && !id.has(ScopeMCP) {
+		return refuse("this account or token may not use the MCP service")
+	}
 	if !id.can(RoleAnalytics) {
-		return http.StatusForbidden, []byte(`{"error":"your account cannot view analytics"}`)
+		return refuse("your account cannot view analytics")
 	}
 	return s.analyticsLocal(ctx, id, method, target, body)
 }
@@ -147,7 +199,7 @@ func (s *server) federated(local handler) handler {
 					a.status, a.body = s.analyticsLocal(ctx, id, r.Method, target, body)
 				} else {
 					var err error
-					if a.status, a.body, err = s.Cluster.Analytics(ctx, a.id, id.User.ID, r.Method, target, body); err != nil {
+					if a.status, a.body, err = s.Cluster.Analytics(ctx, a.id, callerOf(id), r.Method, target, body); err != nil {
 						a.err = err.Error()
 					}
 				}

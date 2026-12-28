@@ -101,8 +101,9 @@
       .catch(() => {});
   loadIdentities();
   const providerLabel = (id: string) => idProviders.find((p) => p.id === id)?.label ?? id;
-  const linkedNote = route.query.get('linked') ? `Linked ${route.query.get('linked')}.` : '';
-  const linkError = route.query.get('link_error') ?? '';
+  // Fixed texts only: anyone can make a link with any query.
+  const linkedNote = route.query.get('linked') ? 'Account linked.' : '';
+  const linkError = route.query.get('link_error') ? 'That account is already linked, to this or another user.' : '';
   async function unlink(i: UserIdentity) {
     if (!confirm(`Stop signing in with ${providerLabel(i.provider)} (${i.email || i.subject})?`)) return;
     try {
@@ -435,7 +436,7 @@
         <span class="mono">sudo apt update &amp;&amp; sudo apt upgrade</span> on the server keeps working too. The apt repository carries releases only.
         If apt cannot install the new version, the current one keeps running.
         {:else}Builds come from <a href="https://github.com/mycollablab/ngmym/releases" target="_blank" rel="noreferrer">github.com/mycollablab/ngmym</a> and are checked
-        against the release's checksums before anything is replaced. If the new build fails to install, the current one is put back.{/if}
+        against the release's signed checksums before anything is replaced. If the new build fails to install, the current one is put back.{/if}
         {#if upd.checked}Last asked {dateTime(upd.checked)}.{/if}
         {#if cluster.status.enabled}Each node of a cluster is upgraded by itself, from its own Settings page.{/if}</p>
     </div>

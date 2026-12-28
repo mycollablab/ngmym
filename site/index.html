@@ -160,7 +160,7 @@
       <h3>An MCP service for AI assistants</h3>
       <p>Connect Claude, ChatGPT or an IDE to ngmym. The MCP service runs as its own process on its own address, with its own sign-in and access list.</p>
       <ul>
-        <li>Two tools: config reads, creates and changes proxy hosts and turns them off, but never deletes; analytics queries traffic through GraphQL</li>
+        <li>Three small tools: config reads proxy hosts; config_write changes them and turns them off, but never deletes; analytics queries traffic through GraphQL</li>
         <li>Large results come back as short-lived download links, not pages of tokens</li>
         <li>Clients register themselves and sign in with ngmym's OAuth; only users with the MCP role get in</li>
       </ul>
@@ -226,7 +226,7 @@
 sudo ./ngmym install</code></pre>
     <button type="button" class="copy" data-copy="cmd">Copy</button>
   </div>
-  <p>The first line downloads the right binary for the machine and checks its checksum. The second checks the server, asks a few questions,
+  <p>The first line downloads the right binary for the machine and checks its checksum and signature. The second checks the server, asks a few questions,
     shows every change it will make and waits for a yes. If nginx is missing it offers to install it. <code>sudo ngmym uninstall</code> reverses it.</p>
   <p>On Debian or Ubuntu you can install it with apt instead, and apt keeps it up to date:</p>
   <div class="code">
