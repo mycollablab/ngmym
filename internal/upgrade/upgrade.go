@@ -221,13 +221,20 @@ func fetch(ctx context.Context, url string, w io.Writer, limit int64) error {
 }
 
 // Download fetches the release's binary for this machine into dir and checks
-// it against the release's SHA256SUMS. It returns the path of the file.
+// it against the release's SHA256SUMS, whose signature it checks first (see
+// signing.go). It returns the path of the file.
 func Download(ctx context.Context, r Release, lite bool, dir string) (string, error) {
 	asset := AssetName(lite)
 	base := downloadBase + "/" + Repo + "/releases/download/" + r.Tag + "/"
-	var sums strings.Builder
+	var sums, sig strings.Builder
 	if err := fetch(ctx, base+"SHA256SUMS", &sums, 1<<20); err != nil {
 		return "", fmt.Errorf("download the checksums: %w", err)
+	}
+	if err := fetch(ctx, base+"SHA256SUMS.asc", &sig, 1<<16); err != nil {
+		return "", fmt.Errorf("download the signature of the checksums (releases before 0.1.12 have none): %w", err)
+	}
+	if err := verify(ctx, []byte(sums.String()), []byte(sig.String())); err != nil {
+		return "", err
 	}
 	want := ""
 	sc := bufio.NewScanner(strings.NewReader(sums.String()))
@@ -288,11 +295,24 @@ func ReadStatus(dataDir string) (Status, bool) {
 	return s, true
 }
 
+// writeStatus replaces the status file. The worker runs as root in a
+// directory the service account owns, so it never writes through a path
+// that account could have turned into a symlink: a fresh temporary file
+// (created exclusively) is renamed over the old one.
 func writeStatus(dataDir string, s Status) {
 	raw, _ := json.Marshal(s)
-	tmp := statusPath(dataDir) + ".tmp"
-	if os.WriteFile(tmp, raw, 0o644) == nil {
-		os.Rename(tmp, statusPath(dataDir))
+	f, err := os.CreateTemp(dataDir, ".upgrade-status-*")
+	if err != nil {
+		return
+	}
+	_, werr := f.Write(raw)
+	f.Chmod(0o644)
+	if cerr := f.Close(); werr != nil || cerr != nil {
+		os.Remove(f.Name())
+		return
+	}
+	if os.Rename(f.Name(), statusPath(dataDir)) != nil {
+		os.Remove(f.Name())
 	}
 }
 
@@ -351,6 +371,12 @@ func Run(ctx context.Context, o Options) error {
 		return fail(err)
 	}
 	st.To = rel.Version
+	// Never down: "latest" could point at an older release (a mistake, or
+	// someone who can edit releases), and an older binary may not read the
+	// data a newer one wrote.
+	if o.Channel == Stable && tagRE.MatchString(o.Current) && tagRE.MatchString(rel.Version) && compareVersions(rel.Version, o.Current) < 0 {
+		return fail(fmt.Errorf("the newest release (%s) is older than this one (%s); not installing it", rel.Version, o.Current))
+	}
 	if rel.Version == o.Current {
 		st.State, st.Step, st.Finished = "done", "Already on "+rel.Version, time.Now().Unix()
 		fmt.Fprintln(o.Out, st.Step)
@@ -600,6 +626,12 @@ func runApt(ctx context.Context, o Options) error {
 		return fail(err)
 	}
 	st.To = rel.Version
+	// Never down: "latest" could point at an older release (a mistake, or
+	// someone who can edit releases), and an older binary may not read the
+	// data a newer one wrote.
+	if o.Channel == Stable && tagRE.MatchString(o.Current) && tagRE.MatchString(rel.Version) && compareVersions(rel.Version, o.Current) < 0 {
+		return fail(fmt.Errorf("the newest release (%s) is older than this one (%s); not installing it", rel.Version, o.Current))
+	}
 	if rel.Version == o.Current {
 		st.State, st.Step, st.Finished = "done", "Already on "+rel.Version, time.Now().Unix()
 		fmt.Fprintln(o.Out, st.Step)

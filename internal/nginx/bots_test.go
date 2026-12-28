@@ -44,7 +44,9 @@ func TestBotProtection(t *testing.T) {
 	}
 	write(BotListClaims, "\"~*googlebot\" google;\n")
 	write(BotListCrawlers, "10.9.0.0/16 google;\n")
-	write(BotListBans, "127.0.0.2 1;\n")
+	// 127.0.0.2 is banned by this host, 127.0.0.4 by another one only,
+	// 127.0.0.5 everywhere (by hand).
+	write(BotListBans, fmt.Sprintf("127.0.0.2/32 \",%d,\";\n127.0.0.4/32 \",%d,\";\n127.0.0.5/32 \"*\";\n", host.ID, host.ID+1000))
 	write(BotListCountries, "default \"\";\n127.0.0.3 DE;\n127.0.0.0/8 --;\n")
 	if res := e.apply(); !res.OK() {
 		b, _ := os.ReadFile(filepath.Join(e.p.ConfDir, "live", "hosts", fmt.Sprintf("proxy_%d.conf", host.ID)))
@@ -91,6 +93,7 @@ func TestBotProtection(t *testing.T) {
 	check("challenge with a cookie for another address", 502, "/login", map[string]string{"User-Agent": browser["User-Agent"],
 		"Cookie": "ngmym_h=" + base64.RawURLEncoding.EncodeToString(sum[:8]) + "; ngmym_e=" + exp})
 	check("path not challenged", 200, "/other", browser)
+	check("challenged path in capitals", 502, "/LOGIN", browser)
 
 	// Bans and countries depend on the client address: connect from others.
 	from := func(src, path string, hdr map[string]string) int {
@@ -111,6 +114,12 @@ func TestBotProtection(t *testing.T) {
 	}
 	if c := from("127.0.0.2", "/", browser); c != 403 {
 		t.Errorf("banned address: %d", c)
+	}
+	if c := from("127.0.0.5", "/", browser); c != 403 {
+		t.Errorf("address banned everywhere: %d", c)
+	}
+	if c := from("127.0.0.4", "/", browser); c != 200 {
+		t.Errorf("an address another host banned was refused: %d", c)
 	}
 	if c := from("127.0.0.3", "/", browser); c != 403 {
 		t.Errorf("blocked country: %d", c)

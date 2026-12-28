@@ -214,7 +214,7 @@ func (n *Node) Handler() http.Handler {
 			resp.Data, _ = json.Marshal(data)
 		}
 		out, _ := json.Marshal(resp)
-		sealed, err := seal.seal(out, "response")
+		sealed, err := seal.seal(out, responseAAD(raw))
 		if err != nil {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
@@ -269,10 +269,10 @@ func (n *Node) serve(ctx context.Context, req request) (any, error) {
 		return map[string]any{"taken": err == nil}, err
 	case "analytics":
 		var a struct {
-			UserID int64  `json:"user_id"`
-			Method string `json:"method"`
-			Target string `json:"target"`
-			Body   []byte `json:"body"`
+			Caller json.RawMessage `json:"caller"`
+			Method string          `json:"method"`
+			Target string          `json:"target"`
+			Body   []byte          `json:"body"`
 		}
 		if err := json.Unmarshal(req.Args, &a); err != nil {
 			return nil, err
@@ -282,7 +282,7 @@ func (n *Node) serve(ctx context.Context, req request) (any, error) {
 		}
 		// Not under the lock: a query can take a while.
 		n.mu.Unlock()
-		status, body := n.opt.Analytics(ctx, a.UserID, a.Method, a.Target, a.Body)
+		status, body := n.opt.Analytics(ctx, a.Caller, a.Method, a.Target, a.Body)
 		n.mu.Lock()
 		return map[string]any{"status": status, "body": body}, nil
 	case "challenge":
@@ -434,8 +434,8 @@ func (n *Node) Status(ctx context.Context) Status {
 	return out
 }
 
-// Analytics runs an analytics request on another node, as the given user.
-func (n *Node) Analytics(ctx context.Context, nodeID string, userID int64, method, target string, body []byte) (int, []byte, error) {
+// Analytics runs an analytics request on another node, as the given caller.
+func (n *Node) Analytics(ctx context.Context, nodeID string, caller json.RawMessage, method, target string, body []byte) (int, []byte, error) {
 	n.mu.Lock()
 	if n.loc == nil {
 		n.mu.Unlock()
@@ -451,7 +451,7 @@ func (n *Node) Analytics(ctx context.Context, nodeID string, userID int64, metho
 			Status int    `json:"status"`
 			Body   []byte `json:"body"`
 		}
-		err := call(ctx, seal, m.URL, self, "analytics", map[string]any{"user_id": userID, "method": method, "target": target, "body": body}, &out)
+		err := call(ctx, seal, m.URL, self, "analytics", map[string]any{"caller": caller, "method": method, "target": target, "body": body}, &out)
 		return out.Status, out.Body, err
 	}
 	return 0, nil, errors.New("no such node")
@@ -486,7 +486,7 @@ func (n *Node) FetchChallenge(ctx context.Context, token string) (string, bool) 
 
 // Bind connects the node to the parts of ngmym it asks on behalf of others.
 // Called once, before Run.
-func (n *Node) Bind(nodeInfo func(ctx context.Context) any, analytics func(ctx context.Context, userID int64, method, target string, body []byte) (int, []byte)) {
+func (n *Node) Bind(nodeInfo func(ctx context.Context) any, analytics func(ctx context.Context, caller json.RawMessage, method, target string, body []byte) (int, []byte)) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.opt.NodeInfo, n.opt.Analytics = nodeInfo, analytics

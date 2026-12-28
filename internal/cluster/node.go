@@ -85,8 +85,9 @@ type Options struct {
 	CertsChanged func()
 	// NodeInfo describes this node for the status page (nginx state and so on).
 	NodeInfo func(ctx context.Context) any
-	// Analytics runs one analytics request on this node on behalf of a user.
-	Analytics func(ctx context.Context, userID int64, method, target string, body []byte) (status int, response []byte)
+	// Analytics runs one analytics request on this node on behalf of the
+	// caller (who, with what scopes and limits; encoded by the API).
+	Analytics func(ctx context.Context, caller json.RawMessage, method, target string, body []byte) (status int, response []byte)
 	// Challenge returns the answer to an ACME challenge this node is running.
 	Challenge func(token string) (string, bool)
 }

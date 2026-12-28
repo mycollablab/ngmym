@@ -208,8 +208,16 @@ func TestAutoBan(t *testing.T) {
 	if !m.writeBanList() {
 		t.Fatal("ban list not written")
 	}
-	if got := list(t, m, nginx.BotListBans); !strings.Contains(got, "203.0.113.5 1;\n") || !strings.Contains(got, "2001:db8::7 1;\n") {
+	// Automatic bans apply on the host that made them; IPv6 per /64.
+	if got := list(t, m, nginx.BotListBans); !strings.Contains(got, "203.0.113.5/32 \",1,\";\n") || !strings.Contains(got, "2001:db8::/64 \",1,\";\n") {
 		t.Errorf("bans:\n%s", got)
+	}
+	// Another address of the same IPv6 network is already banned there.
+	row(1, "2001:db8::8", 404, "")
+	row(1, "2001:db8::8", 404, "")
+	row(1, "2001:db8::8", 404, "")
+	if len(m.Bans()) != 2 {
+		t.Fatalf("the same /64 was banned twice: %+v", m.Bans())
 	}
 	// Bans are kept across a restart, and run out.
 	m.saveState()
@@ -226,8 +234,29 @@ func TestAutoBan(t *testing.T) {
 	if _, err := m.BanAddr("::ffff:198.51.100.1", time.Hour); err != nil {
 		t.Fatal(err)
 	}
+	m.writeBanList()
+	if got := list(t, m, nginx.BotListBans); !strings.Contains(got, "198.51.100.1/32 \"*\";\n") {
+		t.Errorf("a manual ban does not apply everywhere:\n%s", got)
+	}
 	if !m.Unban("198.51.100.1") || m.Unban("198.51.100.1") {
 		t.Fatal("unban")
+	}
+	if _, err := m.BanAddr("2001:db8::/32", time.Hour); err == nil {
+		t.Fatal("a ban may cover more than a /64")
+	}
+}
+
+// One "not found" on a host with the lowest thresholds must not lock an
+// address out of other hosts, the admin interface or the MCP service.
+func TestAutoBanStaysOnItsHost(t *testing.T) {
+	m, _, _ := newTestManager(t, nil)
+	low := store.BotOptions{AutoBan: true, BanNotFound: 1, BanMinutes: 43200}
+	m.Prepare(context.Background(), store.Config{ProxyHosts: []store.ProxyHost{hostWith(7, low), hostWith(8, store.BotOptions{AutoBan: true})}})
+	m.Observe(&analytics.Row{HostID: 7, ClientIP: "203.0.113.9", Status: 404})
+	m.writeBanList()
+	got := list(t, m, nginx.BotListBans)
+	if !strings.Contains(got, "203.0.113.9/32 \",7,\";") || strings.Contains(got, "\"*\"") {
+		t.Fatalf("ban list:\n%s", got)
 	}
 }
 

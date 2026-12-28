@@ -171,7 +171,17 @@ func TestRequestAndSecurityOptions(t *testing.T) {
 	if code, _, hdr := e.request("POST", "a.example.com", "/upload", twoMB, nil); code != 200 || hdr.Get("X-Frame-Options") == "" {
 		t.Errorf("the other host lost the defaults: %d %v", code, hdr)
 	}
-	if _, _, hdr := e.request("GET", "b.example.com", "/big", nil, map[string]string{"Accept-Encoding": "gzip"}); hdr.Get("Content-Encoding") != "" {
+	// Tried a few times, like the timeout below: for a moment after a reload
+	// an old worker, still with gzip on, can take one more connection.
+	compressed := true
+	for i := 0; i < 10 && compressed; i++ {
+		_, _, hdr := e.request("GET", "b.example.com", "/big", nil, map[string]string{"Accept-Encoding": "gzip"})
+		compressed = hdr.Get("Content-Encoding") != ""
+		if compressed {
+			time.Sleep(200 * time.Millisecond)
+		}
+	}
+	if compressed {
 		t.Errorf("gzip turned off on the host but still compressed")
 	}
 	// Response timeout: 1 s on b, nginx's 60 s on a. (Tried a few times: for

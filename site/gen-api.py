@@ -22,16 +22,18 @@ AREAS = [('/api/v1/proxy-hosts', 'hosts'), ('/api/v1/redirection-hosts', 'hosts'
          ('/api/v1/cluster/sync', 'nginx'), ('/api/v1/bots', 'bots'), ('/api/analytics', 'analytics'),
          ('/api/graphql', 'analytics'), ('/metrics', 'analytics')]
 
-# Routes any signed-in account may use for itself (guard level "auth").
-ACCOUNT = [r'^/api/v1/auth/(me|password|logout|identities(/.*)?)$', r'^/api/v1/tokens(/.*)?$', r'^GET /api/v1/settings$',
-           r'^GET /api/v1/cluster$', r'^/api/v1/oauth/(scopes|consents(/.*)?)$']
+# Account routes that need a signed-in browser (guard level "auth", refused
+# to tokens: see bearerAccountRoute in internal/api/api.go).
+SESSION = [r'^/api/v1/auth/(password|logout|identities(/.*)?)$', r'^/api/v1/tokens(/.*)?$', r'^/api/v1/oauth/(consents(/.*)?|authorize)$']
+# Routes any signed-in account or token may use for itself.
+ACCOUNT = [r'^GET /api/v1/auth/me$', r'^GET /api/v1/settings$', r'^GET /api/v1/cluster$', r'^GET /api/v1/oauth/scopes$']
 # Administrator-only routes inside an area (guard level "admin": admin scope).
 ADMIN = [r'^(PUT|DELETE) /api/v1/error-pages', r'^DELETE /api/v1/(acme-cas|dns-credentials)/', r'^POST /api/v1/(acme-cas|dns-credentials|dns-providers/reload)$',
          r'^PUT /api/v1/admin-site$', r'^GET /api/v1/nginx/logs', r'^POST /api/v1/nginx/(reload|restart|stop|start)$',
          r'^(POST|DELETE) /api/v1/bots/bans']
 # Public routes (no sign-in) that carry no auth in the collection anyway.
 PUBLIC = [r'^/healthz$', r'^/api/v1/setup$', r'^POST /api/v1/auth/login$', r'^/oauth/(token|revoke|register|jwks|userinfo)$',
-          r'^GET /\.well-known/', r'^GET /api/v1/auth/providers/public$']
+          r'^GET /\.well-known/', r'^GET /api/v1/auth/(providers/public|signin-error)$']
 
 
 def needs(method, path, noauth):
@@ -45,6 +47,8 @@ def needs(method, path, noauth):
         if path in ('/oauth/token', '/oauth/revoke'):
             return 'client credentials'
         return 'none'
+    if m(SESSION):
+        return 'browser session'
     if m(ACCOUNT):
         return 'any account'
     if m(ADMIN):
@@ -70,7 +74,7 @@ def code_path(raw):
 groups = [g for g in coll['item'] if g['name'] != 'Start here']
 out = ['<section id="reference">', '  <h2>Endpoint reference</h2>',
        '  <p class="gdesc">The Postman collection has an example body for every request that takes one. Paths in braces are ids. '
-       '"Needs" is the scope a token must carry (a browser session has the scopes of its user\'s roles); "admin" also needs an administrator.</p>',
+       '"Needs" is the scope a token must carry (a browser session has the scopes of its user\'s roles); "admin" also needs an administrator; "browser session" routes refuse tokens.</p>',
        '  <nav class="toc" aria-label="Groups">' + '\n    '.join(f'<a href="#{slug(g["name"])}">{html.escape(g["name"])}</a>' for g in groups) + '</nav>']
 for g in groups:
     out.append(f'<section class="group" id="{slug(g["name"])}"><h3>{html.escape(g["name"])}</h3>')

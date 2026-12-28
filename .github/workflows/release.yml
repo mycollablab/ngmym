@@ -32,12 +32,12 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version: "1.26.x" # newest patch release: it carries the security fixes
           check-latest: true
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           cache: npm
@@ -45,10 +45,17 @@ jobs:
       - name: Version
         id: v
         run: |
-          if [ "${GITHUB_REF_TYPE}" = tag ]; then echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            # Tag names may hold shell characters: only plain versions pass.
+            printf '%s' "$GITHUB_REF_NAME" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+' || { echo "::error::not a version tag: $GITHUB_REF_NAME"; exit 1; }
+            echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
           else echo "version=edge-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"; fi
-      - run: make build VERSION=${{ steps.v.outputs.version }}
-      - run: make lite VERSION=${{ steps.v.outputs.version }}
+      - run: make build VERSION="$VERSION"
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+      - run: make lite VERSION="$VERSION"
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
       - run: ./bin/ngmym version && ./bin/ngmym-lite version
       - run: |
           mkdir out
@@ -62,7 +69,7 @@ jobs:
           deploy/deb/build-deb.sh "$VERSION" "$ARCH" full bin/ngmym out
           deploy/deb/build-deb.sh "$VERSION" "$ARCH" lite bin/ngmym-lite out
           for f in out/*.deb; do dpkg-deb --info "$f" | sed -n '/Package:/,/Depends:/p'; done
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: binaries-${{ matrix.arch }}
           path: out/*
@@ -73,21 +80,42 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    # The signing key may be kept as a secret of this environment (limited
+    # to main and v* tags) instead of the repository.
+    environment: release
     permissions:
       contents: write     # to create the release
       actions: write      # to start the pages workflow (apt repository)
       id-token: write     # for the build attestation
       attestations: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: out
           pattern: binaries-*
           merge-multiple: true
       - run: cd out && chmod +x ngmym-linux-* ngmym-lite-linux-* && sha256sum ngmym* > SHA256SUMS && cat SHA256SUMS
+      # get.sh and the browser upgrade check this signature with the public
+      # key (site/apt/ngmym.asc, the apt repository's): without it nothing
+      # is installed, so a release is never published unsigned.
+      - name: Sign the checksums
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          [ -n "$APT_SIGNING_KEY" ] || { echo "::error::APT_SIGNING_KEY is not available to this job"; exit 1; }
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          mkdir -m 700 "$GNUPGHOME"
+          printf '%s\n' "$APT_SIGNING_KEY" | gpg --batch --quiet --import
+          git_key="$(curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/site/apt/ngmym.asc")"
+          key="$(printf '%s\n' "$git_key" | gpg --batch --with-colons --import-options show-only --import | awk -F: '/^fpr/ {print $10; exit}')"
+          gpg --batch --list-secret-keys "$key" >/dev/null 2>&1 || { echo "::error::the signing key is not the one in site/apt/ngmym.asc"; exit 1; }
+          gpg --batch --yes --local-user "$key" --armor --detach-sign -o out/SHA256SUMS.asc out/SHA256SUMS
+          printf '%s\n' "$git_key" | gpg --batch --quiet --import
+          gpg --batch --verify out/SHA256SUMS.asc out/SHA256SUMS
+          rm -rf "$GNUPGHOME"
       # A signed statement of where and from which commit each binary was
       # built. Check one with: gh attestation verify <file> --repo mycollablab/ngmym
-      - uses: actions/attest-build-provenance@v4
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: out/ngmym*
       - name: Publish the release for a tag

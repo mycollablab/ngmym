@@ -520,8 +520,12 @@ func TestSignInThroughProvider(t *testing.T) {
 	appStore.DeleteUser(context.Background(), firstID)
 	userOf(t, appAdmin, appSrv, "alice@corp.example", []string{"analytics"}, nil)
 	_, loc = signIn()
-	if !strings.HasPrefix(loc, "/#/login?error=") || !strings.Contains(loc, "already+exists") && !strings.Contains(loc, "already%20exists") {
-		t.Fatalf("sign-in onto an existing email: %q", loc)
+	if msg := signInMessageOf(t, appSrv.URL, loc); !strings.Contains(msg, "already exists") {
+		t.Fatalf("sign-in onto an existing email: %q -> %q", loc, msg)
+	}
+	// The sign-in page only shows messages this server sealed.
+	if msg := signInMessageOf(t, appSrv.URL, "/#/login?error=Your+session+expired.+Sign+in+at+evil.example"); strings.Contains(msg, "evil") {
+		t.Fatalf("a forged sign-in message was shown: %q", msg)
 	}
 	// A forged callback (no flow cookie) is refused.
 	resp, _ := (&http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Get(callback + "?code=x&state=y")
@@ -529,4 +533,22 @@ func TestSignInThroughProvider(t *testing.T) {
 		t.Errorf("forged callback: %s", resp.Header.Get("Location"))
 	}
 	resp.Body.Close()
+}
+
+// signInMessageOf reads the message behind a /#/login?error= address.
+func signInMessageOf(t *testing.T, base, loc string) string {
+	t.Helper()
+	v, ok := strings.CutPrefix(loc, "/#/login?error=")
+	if !ok {
+		t.Fatalf("not a sign-in error address: %q", loc)
+	}
+	sealed, _ := url.QueryUnescape(v)
+	resp, err := http.Get(base + "/api/v1/auth/signin-error?e=" + url.QueryEscape(sealed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out struct{ Message string }
+	json.NewDecoder(resp.Body).Decode(&out)
+	return out.Message
 }

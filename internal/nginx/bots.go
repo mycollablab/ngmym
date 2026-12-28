@@ -23,7 +23,7 @@ import (
 const (
 	BotListClaims    = "claims.conf"    // map body: User-Agent pattern -> crawler operator
 	BotListCrawlers  = "crawlers.conf"  // geo body: network -> crawler operator
-	BotListBans      = "bans.conf"      // geo body: address -> 1
+	BotListBans      = "bans.conf"      // geo body: network -> "*" (everywhere) or ",3,7," (those hosts)
 	BotListCountries = "countries.conf" // geo body: network -> country code, with its default
 )
 
@@ -128,7 +128,7 @@ func botHTTPConf(confDir string) string {
 	fmt.Fprintf(&b, "map $http_user_agent $ngmym_bot_claim {\n    default \"\";\n    include %s;\n}\n", filepath.Join(dir, BotListClaims))
 	fmt.Fprintf(&b, "geo $ngmym_crawler_net {\n    default \"\";\n    include %s;\n}\n", filepath.Join(dir, BotListCrawlers))
 	b.WriteString("map \"$ngmym_bot_claim:$ngmym_crawler_net\" $ngmym_crawler {\n    default 0;\n    \"~^([a-z0-9]+):\\1$\" 1;\n    \"~^[a-z0-9]+:\" 2;\n}\n")
-	fmt.Fprintf(&b, "geo $ngmym_banned {\n    default 0;\n    include %s;\n}\n", filepath.Join(dir, BotListBans))
+	fmt.Fprintf(&b, "geo $ngmym_banned {\n    default \"\";\n    include %s;\n}\n", filepath.Join(dir, BotListBans))
 	fmt.Fprintf(&b, "geo $ngmym_country {\n    include %s;\n}\n", filepath.Join(dir, BotListCountries))
 	return b.String()
 }
@@ -183,6 +183,15 @@ func (h hostData) BotHTTP() string {
 // regexEscape quotes a challenge path (letters, digits and / _ . ~ -).
 func regexEscape(s string) string { return regexp.QuoteMeta(s) }
 
+// BanCheck refuses banned addresses: those banned everywhere (by an
+// administrator), and, with a host id, those that host's own rules banned.
+func BanCheck(hostID int64) string {
+	if hostID == 0 {
+		return `if ($ngmym_banned = "*") { set $ngmym_block banned; return 403; }`
+	}
+	return fmt.Sprintf(`if ($ngmym_banned ~ "^\*$|,%d,") { set $ngmym_block banned; return 403; }`, hostID)
+}
+
 // BotServer is the host's bot rules, in the order they are checked: bans,
 // false crawlers, countries, probe paths, categories, then the challenge.
 // Each rule that stops a request records why in $ngmym_block, which goes to
@@ -196,7 +205,7 @@ func (h hostData) BotServer() string {
 	line := func(format string, a ...any) { fmt.Fprintf(&s, "    "+format+"\n", a...) }
 	s.WriteString("\n    # Bot protection.\n")
 	if b.AutoBan {
-		line("if ($ngmym_banned) { set $ngmym_block banned; return 403; }")
+		line("%s", BanCheck(h.Host.ID))
 	}
 	if b.VerifyCrawlers {
 		line("if ($ngmym_crawler = 2) { set $ngmym_block fake_crawler; return 403; }")
@@ -241,7 +250,8 @@ func (h hostData) BotServer() string {
 			}
 			paths = "(" + strings.Join(alts, "|") + ")"
 		}
-		line(`if ($ngmym_chal ~ "^[02]:0?:%s") { set $ngmym_block challenge; rewrite ^ %s last; }`, paths, ChallengePath)
+		// Case-insensitive: many backends treat /Admin as /admin.
+		line(`if ($ngmym_chal ~* "^[02]:0?:%s") { set $ngmym_block challenge; rewrite ^ %s last; }`, paths, ChallengePath)
 	}
 	return strings.TrimRight(s.String(), "\n")
 }
@@ -274,9 +284,10 @@ func (h hostData) BotLocations() string {
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Ngmym-Host %d;
+        proxy_set_header X-Ngmym-Key "%s";
         proxy_set_header Cookie "";
     }
-`, filepath.Join(h.P.RunDir, "bots.sock"), h.Host.ID)
+`, filepath.Join(h.P.RunDir, "bots.sock"), h.Host.ID, h.P.Key)
 	}
 	if b.RobotsTxt {
 		var body strings.Builder

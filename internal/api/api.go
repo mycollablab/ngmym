@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"regexp"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -73,8 +74,10 @@ type server struct {
 	keys         *oauth.Keys  // OAuth signing key; nil without a Box
 	idp          *oauth.IdP   // external identity providers; nil without a Box
 	spent        oauth.Spent  // authorization codes already exchanged
+	instance     string       // random per process: codes are redeemed where they were issued
 	ipLimit      *auth.Limiter
 	accLimit     *auth.Limiter
+	accTotal     *auth.Limiter // per account, from all addresses together
 }
 
 // New builds the handler.
@@ -88,9 +91,10 @@ func build(d Deps) *server {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
-	s := &server{Deps: d, mux: http.NewServeMux(),
+	s := &server{Deps: d, mux: http.NewServeMux(), instance: randomID(),
 		ipLimit:  auth.NewLimiter(20, 15*time.Minute),
-		accLimit: auth.NewLimiter(5, 15*time.Minute)}
+		accLimit: auth.NewLimiter(5, 15*time.Minute),
+		accTotal: auth.NewLimiter(100, 15*time.Minute)}
 	if d.Box != nil {
 		s.keys, s.idp = oauth.NewKeys(d.Store, d.Box), oauth.NewIdP(d.Store, d.Box)
 		s.idp.Client = d.OIDCClient
@@ -187,13 +191,16 @@ func (s *server) guard(lv level, h handler) http.Handler {
 			return
 		}
 		need := requiredScope(lv, r)
-		switch {
-		case id != nil && id.mcp && !id.has(ScopeMCP) && r.URL.Path != "/api/v1/auth/me":
-			// The MCP service is a permission of its own (role and scope mcp).
-			writeError(w, http.StatusForbidden, "this account or token may not use the MCP service (it needs the mcp role and scope)")
+		if msg := mcpRefusal(id, r); msg != "" {
+			writeError(w, http.StatusForbidden, msg)
 			return
-		case id != nil && id.mcp && !mcpAllowed(r):
-			writeError(w, http.StatusForbidden, "tokens for the MCP service can read and change proxy hosts and read analytics, nothing else, and cannot delete")
+		}
+		switch {
+		case id != nil && id.ViaToken && lv == levelAuth && !bearerAccountRoute(id, r):
+			// Managing tokens, linked sign-in accounts, consents and the
+			// password needs the person at a browser: a token or an OAuth
+			// application must not be able to change its own credentials.
+			writeError(w, http.StatusForbidden, "this request works only from a signed-in browser session, not with a token")
 			return
 		case lv == levelPublic:
 		case id == nil:
@@ -263,15 +270,49 @@ func (s *server) identify(r *http.Request) (*identity, error) {
 	return &identity{User: u, Kind: "session", scopes: roleScopes(u), SessionID: hash}, nil
 }
 
+// mcpRefusal says why an MCP token may not make this request, or "".
+func mcpRefusal(id *identity, r *http.Request) string {
+	switch {
+	case id == nil || !id.mcp:
+		return ""
+	case !id.has(ScopeMCP) && r.URL.Path != "/api/v1/auth/me":
+		// The MCP service is a permission of its own (role and scope mcp).
+		return "this account or token may not use the MCP service (it needs the mcp role and scope)"
+	case !mcpAllowed(r):
+		return "tokens for the MCP service can read and change proxy hosts and read analytics, nothing else, and cannot delete"
+	}
+	return ""
+}
+
+// bearerAccountRoute lists the account routes a bearer credential may use:
+// reading who it is and what the server offers. An OAuth client acting for
+// itself only gets /auth/me.
+func bearerAccountRoute(id *identity, r *http.Request) bool {
+	p, read := r.URL.Path, r.Method == http.MethodGet || r.Method == http.MethodHead
+	if !read {
+		return false
+	}
+	if id.Kind == "client" {
+		return p == "/api/v1/auth/me"
+	}
+	switch p {
+	case "/api/v1/auth/me", "/api/v1/settings", "/api/v1/cluster", "/api/v1/oauth/scopes":
+		return true
+	}
+	return false
+}
+
 // mcpAllowed lists what an MCP token may reach: proxy hosts (no delete,
 // no cache purge), the certificates and access lists a host can refer to
 // (read), analytics, and its own account.
+var mcpHostPath = regexp.MustCompile(`^/api/v1/proxy-hosts/[0-9]+$`)
+
 func mcpAllowed(r *http.Request) bool {
 	p, read := r.URL.Path, r.Method == http.MethodGet || r.Method == http.MethodHead
 	switch {
 	case r.Method == http.MethodDelete:
 		return false
-	case p == "/api/v1/proxy-hosts" || strings.HasPrefix(p, "/api/v1/proxy-hosts/") && !strings.HasSuffix(p, "/purge-cache"):
+	case p == "/api/v1/proxy-hosts" || mcpHostPath.MatchString(p):
 		return true
 	case read && (p == "/api/v1/certificates" || p == "/api/v1/access-lists" || p == "/api/v1/auth/me" || p == "/api/v1/nginx/options"):
 		return true
@@ -289,6 +330,11 @@ func newIdentity(u store.User, kind, clientID string, granted, domains []string)
 	id.User.IsAdmin = u.IsAdmin && id.scopes[ScopeAdmin]
 	if len(domains) > 0 && !slices.Contains(domains, "*") {
 		id.limit = domains
+		// Administrator rights cannot be confined to some domains (users,
+		// raw configuration and the cluster reach everything), so a
+		// domain-limited credential never has them.
+		id.User.IsAdmin = false
+		delete(id.scopes, ScopeAdmin)
 	}
 	return id
 }
@@ -380,7 +426,10 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 // fail maps a store or validation error to a response.
 func (s *server) fail(w http.ResponseWriter, err error) {
 	var v interface{ Error() string }
+	var se *statusError
 	switch {
+	case errors.As(err, &se):
+		writeError(w, se.status, se.msg)
 	case isValidation(err, &v):
 		writeError(w, http.StatusBadRequest, v.Error())
 	case errors.Is(err, store.ErrNotFound):
@@ -465,8 +514,11 @@ func (s *server) notifyCluster(next http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		next.ServeHTTP(w, r)
-		if r.Method != http.MethodGet && r.Method != http.MethodHead && strings.HasPrefix(r.URL.Path, "/api/v1/") &&
-			!strings.HasPrefix(r.URL.Path, "/api/v1/auth/") {
+		// Any change, also to accounts, consents and self-registered
+		// clients, and a sign-in through a provider (which may create the
+		// user). A change the other nodes have not heard of yet could
+		// otherwise win over one made elsewhere in the meantime.
+		if r.Method != http.MethodGet && r.Method != http.MethodHead || strings.HasPrefix(r.URL.Path, "/auth/oidc/") {
 			s.Cluster.Poke()
 		}
 	})

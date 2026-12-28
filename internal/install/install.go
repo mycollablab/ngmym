@@ -101,16 +101,65 @@ type Manifest struct {
 
 func manifestPath(dataDir string) string { return filepath.Join(dataDir, "install.json") }
 
+// loadManifest reads what an earlier install did. The file lives in the
+// data directory, which the service account owns, while install and
+// uninstall run as root: it is not followed through a symlink, and entries
+// that do not look like something ngmym made are dropped (see ownEntry), so
+// a compromised service account cannot make root delete arbitrary files or
+// users.
 func loadManifest(dataDir string) (*Manifest, error) {
 	m := &Manifest{path: manifestPath(dataDir)}
-	b, err := os.ReadFile(m.path)
+	f, err := os.OpenFile(m.path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if errors.Is(err, os.ErrNotExist) {
 		return m, nil
 	}
 	if err != nil {
+		return nil, fmt.Errorf("%s: %w", m.path, err)
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, 1<<20))
+	if err != nil {
 		return nil, err
 	}
-	return m, json.Unmarshal(b, m)
+	if err := json.Unmarshal(b, m); err != nil {
+		return nil, err
+	}
+	kept := m.Entries[:0]
+	for _, e := range m.Entries {
+		if ownEntry(e) {
+			kept = append(kept, e)
+		}
+	}
+	m.Entries = kept
+	return m, nil
+}
+
+// ownEntry reports whether a manifest entry is something the installer
+// records: paths named after ngmym, its own user, and edits whose backup
+// sits next to the edited file.
+func ownEntry(e Entry) bool {
+	clean := func(p string) bool { return filepath.IsAbs(p) && filepath.Clean(p) == p }
+	named := func(p string) bool {
+		for _, part := range strings.Split(p, "/") {
+			if strings.Contains(part, "ngmym") {
+				return true
+			}
+		}
+		return false
+	}
+	switch e.Kind {
+	case "user":
+		return e.Extra == serviceUser
+	case "group_member":
+		u, _, ok := strings.Cut(e.Extra, ":")
+		return ok && u == serviceUser
+	case "file", "dir", "unit":
+		return clean(e.Path) && named(e.Path) && e.Path != "/"
+	case "edit":
+		return clean(e.Path) && (e.Backup == "" || filepath.Dir(e.Backup) == filepath.Dir(e.Path) &&
+			strings.HasPrefix(filepath.Base(e.Backup), filepath.Base(e.Path)+".ngmym-bak-"))
+	}
+	return false
 }
 
 func (m *Manifest) add(e Entry) error {
@@ -123,9 +172,28 @@ func (m *Manifest) add(e Entry) error {
 	return m.save()
 }
 
+// save replaces the manifest through a fresh temporary file, never writing
+// through a symlink.
 func (m *Manifest) save() error {
 	b, _ := json.MarshalIndent(m, "", "  ")
-	return os.WriteFile(m.path, append(b, '\n'), 0o600)
+	f, err := os.CreateTemp(filepath.Dir(m.path), ".install-*.json")
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(append(b, '\n')); err != nil {
+		f.Close()
+		os.Remove(f.Name())
+		return err
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(f.Name())
+		return err
+	}
+	if err := os.Rename(f.Name(), m.path); err != nil {
+		os.Remove(f.Name())
+		return err
+	}
+	return nil
 }
 
 // ---- install ----
@@ -704,8 +772,18 @@ func (in *installer) params() nginx.Params {
 		HTTPPort: d.Nginx.HTTPPort, HTTPSPort: d.Nginx.HTTPSPort, WorkerGID: in.gid,
 		ACMEDefaultServer: in.acmeDefault(),
 		AdminUpstream:     app.AdminUpstream(d.RunDir), AdminDefaultServer: in.adminDefault, AdminIPs: app.AdminIPs(),
-		NoAnalytics: !in.analytics,
+		NoAnalytics: !in.analytics, Key: in.nginxKey(),
 	}
+}
+
+// nginxKey is the key the service will use (it reads the same file), so
+// the first configuration already carries it.
+func (in *installer) nginxKey() string {
+	k, err := nginx.LoadKey(in.opt.DataDir)
+	if err != nil {
+		in.say("  warning: %v", err)
+	}
+	return k
 }
 
 // stepInitialGeneration must come before the hook: the include would
@@ -996,15 +1074,20 @@ func (in *installer) stepDatabase() error {
 	}
 	st.Close()
 	// Everything under the data and conf dirs belongs to the service user.
+	// In the conf dir the nginx worker group may pass through directories
+	// and read the files workers need (htpasswd files, error pages, static
+	// files); the configuration itself, with nginx's key and the bot
+	// challenge secret, stays with ngmym's own group (nginx's master, root,
+	// reads it). The workers' group may be shared with PHP or CGI.
 	if in.opt.RunAs == serviceUser {
 		for _, root := range []string{o.DataDir, o.ConfDir} {
-			gid := in.uidGroup()
-			if root == o.ConfDir {
-				gid = in.gid // nginx workers read htpasswd files from here
-			}
-			err := filepath.WalkDir(root, func(p string, _ os.DirEntry, err error) error {
+			err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
 				if err != nil {
 					return err
+				}
+				gid := in.uidGroup()
+				if root == o.ConfDir && (d.IsDir() || workerFile(p)) {
+					gid = in.gid
 				}
 				return os.Lchown(p, in.uid, gid)
 			})
@@ -1284,4 +1367,15 @@ func lightSandboxWorks(ctx context.Context) bool {
 	defer cancel()
 	_, err := run(ctx, "systemd-run", "--wait", "--quiet", "--collect", "-p", "PrivateTmp=yes", "-p", "ProtectControlGroups=yes", "true")
 	return err == nil
+}
+
+// workerFile reports whether nginx's workers (not only its master) read a
+// file in the conf dir: see nginx.workerReadable.
+func workerFile(p string) bool {
+	for _, dir := range []string{"/errors/", "/access/", "/static/"} {
+		if strings.Contains(p, dir) {
+			return true
+		}
+	}
+	return false
 }

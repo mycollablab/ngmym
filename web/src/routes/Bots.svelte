@@ -118,7 +118,8 @@
       <h2>Bans</h2>
       {#if admin && bans.length}<button class="small danger" onclick={clearAll}>Lift all</button>{/if}
     </div>
-    <p class="hint">Addresses banned on this server, by hosts with automatic bans or by hand. They are turned away by every host that uses automatic bans.</p>
+    <p class="hint">Addresses banned on this server (IPv6 addresses by their /64 network). An automatic ban applies only to the host
+      whose rules made it; a ban by hand applies to every host with automatic bans, the admin interface and the MCP service.</p>
     {#if status.analytics === false}<div class="notice warn">Analytics are off on this server, so nothing is banned automatically. Bans by hand still work.</div>{/if}
     {#if bans.length}
       <table>

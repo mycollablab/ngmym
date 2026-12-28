@@ -17,6 +17,10 @@ type MCPSite struct {
 	// Who may reach it: the address rules of this access list; nil means
 	// any address (cloud MCP clients connect from the internet).
 	AccessListID *int64 `json:"access_list_id"`
+	// NoPasswordLogin turns off signing in with a password at the MCP
+	// address: only identity providers (single sign-on) remain there, so a
+	// guessed password is no use from the internet.
+	NoPasswordLogin bool `json:"no_password_login,omitempty"`
 }
 
 const mcpSiteKey = "mcp.site"

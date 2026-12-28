@@ -268,9 +268,12 @@ func (s *server) registerMore() {
 	crud(s, "/api/v1/streams", "stream",
 		scoped[store.Stream]{id: func(st store.Stream) int64 { return st.ID }},
 		func(r *http.Request) ([]store.Stream, error) { return s.Store.ListStreams(r.Context()) },
-		func(r *http.Request, _ *identity, id int64, in *store.Stream) (store.Stream, int64, error) {
+		func(r *http.Request, who *identity, id int64, in *store.Stream) (store.Stream, int64, error) {
 			if !s.StreamsEnabled {
 				return *in, 0, errStreamsOff
+			}
+			if err := s.checkTargets(r.Context(), who, in.ForwardHost); err != nil {
+				return *in, 0, err
 			}
 			in.ID = id
 			reserved := s.ReservedPorts

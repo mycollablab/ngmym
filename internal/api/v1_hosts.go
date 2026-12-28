@@ -127,6 +127,10 @@ func (s *server) saveHost(w http.ResponseWriter, r *http.Request, id *identity, 
 		s.fail(w, err)
 		return
 	}
+	if err := s.checkTargets(r.Context(), id, hostTargets(h)...); err != nil {
+		s.fail(w, err)
+		return
+	}
 	// Scope: the domains asked for must be inside it, and so must the host
 	// being changed.
 	if !id.coversAll(h.Domains) {

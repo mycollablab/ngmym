@@ -283,6 +283,10 @@ type authzCode struct {
 	AuthTime    int64  `json:"at"`
 	Resource    string `json:"rs,omitempty"`
 	Expires     int64  `json:"e"`
+	// Instance is the process that issued the code. Spent codes are only
+	// remembered in memory, so a code is only redeemed there: not on
+	// another node of a cluster, and not after a restart.
+	Instance string `json:"i"`
 }
 
 // authorizeError sends the browser back to the client with an error, as
@@ -329,13 +333,25 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	state := q.Get("state")
+	// Before the user has seen anything, a bad request goes back to the
+	// client only if an administrator created it. Anyone can register a
+	// client through the MCP address, and an automatic redirect to its
+	// address would make the admin domain an open redirect (RFC 9700 4.11.2).
+	fail := func(code, desc string) {
+		if c.Dynamic {
+			s.Log.Warn("OAuth authorization refused", "client", c.ClientID, "error", code, "reason", desc)
+			http.Error(w, "the authorization request is not valid: "+desc, http.StatusBadRequest)
+			return
+		}
+		s.authorizeError(w, r, redirect, state, code, desc)
+	}
 	if q.Get("response_type") != "code" {
-		s.authorizeError(w, r, redirect, state, "unsupported_response_type", "only response_type=code is supported")
+		fail("unsupported_response_type", "only response_type=code is supported")
 		return
 	}
 	challenge := q.Get("code_challenge")
 	if q.Get("code_challenge_method") != "S256" || len(challenge) != 43 {
-		s.authorizeError(w, r, redirect, state, "invalid_request", "PKCE with code_challenge_method=S256 is required")
+		fail("invalid_request", "PKCE with code_challenge_method=S256 is required")
 		return
 	}
 	var scopes []string
@@ -351,7 +367,7 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request) {
 	} else {
 		var err error
 		if scopes, err = parseScopes(q.Get("scope"), false); err != nil {
-			s.authorizeError(w, r, redirect, state, "invalid_scope", err.Error())
+			fail("invalid_scope", err.Error())
 			return
 		}
 	}
@@ -371,25 +387,32 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request) {
 	case mcp != "" && strings.TrimSuffix(resource, "/") == mcp:
 		resource = mcp
 	default:
-		s.authorizeError(w, r, redirect, state, "invalid_target", "unknown resource")
+		fail("invalid_target", "unknown resource")
 		return
 	}
 	if c.Dynamic && resource == "" {
-		s.authorizeError(w, r, redirect, state, "invalid_target", "the MCP service is not published")
+		fail("invalid_target", "the MCP service is not published")
 		return
 	}
 	for _, sc := range scopes {
-		if isPermissionScope(sc) && !slices.Contains(c.Scopes, sc) {
-			s.authorizeError(w, r, redirect, state, "invalid_scope", "the client may not ask for "+sc)
+		// openid alone only names the user; everything else, refresh
+		// tokens (offline_access) included, must have been allowed.
+		if sc != ScopeOpenID && !slices.Contains(c.Scopes, sc) {
+			fail("invalid_scope", "the client may not ask for "+sc)
 			return
 		}
 	}
+	if resource != "" {
+		// Tokens for the MCP address carry at most the MCP scopes: never
+		// admin, whatever the client was allowed.
+		scopes = slices.DeleteFunc(scopes, func(sc string) bool { return !slices.Contains(MCPScopes, sc) && sc != ScopeOpenID })
+	}
 	if len(scopes) == 0 {
-		s.authorizeError(w, r, redirect, state, "invalid_scope", "ask for at least one scope")
+		fail("invalid_scope", "ask for at least one scope")
 		return
 	}
 	if len(state) > 512 || len(q.Get("nonce")) > 512 {
-		s.authorizeError(w, r, redirect, state, "invalid_request", "state or nonce too long")
+		fail("invalid_request", "state or nonce too long")
 		return
 	}
 	req, err := oauth.Seal(s.Box, authzPurpose, authzRequest{ClientID: c.ClientID, RedirectURI: redirect, Scope: strings.Join(scopes, " "),
@@ -469,8 +492,11 @@ func (s *server) consentInfo(w http.ResponseWriter, r *http.Request, id *identit
 	}
 	// An assistant asking for the MCP service needs the user's mcp role.
 	mcpDenied := a.Resource != "" && !roleScopes(id.User)[ScopeMCP]
-	writeJSON(w, http.StatusOK, map[string]any{"client": map[string]string{"client_id": c.ClientID, "name": c.Name},
-		"scopes": items, "redirect_host": host, "remembered": remembered && !mcpDenied, "mcp_denied": mcpDenied})
+	// "unverified": the client registered itself through the MCP address;
+	// its name is whatever it chose, so the screen says so and shows the
+	// full address the answer goes to.
+	writeJSON(w, http.StatusOK, map[string]any{"client": map[string]any{"client_id": c.ClientID, "name": c.Name, "unverified": c.Dynamic},
+		"scopes": items, "redirect_host": host, "redirect_uri": a.RedirectURI, "remembered": remembered && !mcpDenied, "mcp_denied": mcpDenied})
 }
 
 func (s *server) consentAnswer(w http.ResponseWriter, r *http.Request, id *identity) {
@@ -509,7 +535,7 @@ func (s *server) consentAnswer(w http.ResponseWriter, r *http.Request, id *ident
 		return
 	}
 	now := s.Now()
-	code, err := oauth.Seal(s.Box, codePurpose, authzCode{ID: randomID(), ClientID: c.ClientID, UserID: id.User.ID, Scope: strings.Join(granted, " "),
+	code, err := oauth.Seal(s.Box, codePurpose, authzCode{ID: randomID(), Instance: s.instance, ClientID: c.ClientID, UserID: id.User.ID, Scope: strings.Join(granted, " "),
 		RedirectURI: a.RedirectURI, Challenge: a.Challenge, Nonce: a.Nonce, AuthTime: now.Unix(), Resource: a.Resource, Expires: now.Add(codeTTL).Unix()})
 	if err != nil {
 		s.fail(w, err)
@@ -551,7 +577,7 @@ func writeTokenError(w http.ResponseWriter, e tokenError) {
 // public one.
 func (s *server) clientAuth(r *http.Request) (store.OAuthClient, *tokenError) {
 	bad := &tokenError{http.StatusUnauthorized, "invalid_client", "client authentication failed"}
-	ip := "oauth:" + clientIP(r)
+	ip := "oauth:" + limitKey(clientIP(r))
 	if !s.ipLimit.Allowed(ip, s.Now()) {
 		return store.OAuthClient{}, &tokenError{http.StatusTooManyRequests, "invalid_client", auth.ErrRateLimited.Error()}
 	}
@@ -615,8 +641,11 @@ func limitOf(c store.OAuthClient) []string {
 }
 
 // issue writes a token response for a user (or a client when u is nil).
-func (s *server) issue(w http.ResponseWriter, r *http.Request, c store.OAuthClient, u *store.User, scopes []string, family, nonce string, authTime int64, resource string) {
+func (s *server) issue(w http.ResponseWriter, r *http.Request, c store.OAuthClient, u *store.User, scopes []string, family, nonce string, authTime int64, resource string, issuedAt int64) {
 	ctx, now, iss := r.Context(), s.Now(), s.issuer(r)
+	if issuedAt == 0 {
+		issuedAt = now.Unix() // a new refresh family starts now
+	}
 	subject := "client:" + c.ClientID
 	if u != nil {
 		subject = "user:" + strconv.FormatInt(u.ID, 10)
@@ -637,7 +666,7 @@ func (s *server) issue(w http.ResponseWriter, r *http.Request, c store.OAuthClie
 		if family == "" {
 			family = randomID()
 		}
-		if err := s.Store.CreateRefreshToken(ctx, hash, family, c.ClientID, u.ID, scopes, c.Domains, now.Add(refreshTTL).Unix(), resource); err != nil {
+		if err := s.Store.CreateRefreshToken(ctx, hash, family, c.ClientID, u.ID, scopes, c.Domains, now.Add(refreshTTL).Unix(), resource, issuedAt); err != nil {
 			s.fail(w, err)
 			return
 		}
@@ -671,7 +700,7 @@ func (s *server) tokenFromCode(w http.ResponseWriter, r *http.Request, c store.O
 	}
 	var code authzCode
 	now := s.Now()
-	if oauth.Open(s.Box, codePurpose, r.PostForm.Get("code"), &code) != nil || code.Expires < now.Unix() || code.ClientID != c.ClientID {
+	if oauth.Open(s.Box, codePurpose, r.PostForm.Get("code"), &code) != nil || code.Expires < now.Unix() || code.ClientID != c.ClientID || code.Instance != s.instance {
 		invalid("the code is not valid, has expired, or belongs to another client")
 		return
 	}
@@ -697,12 +726,12 @@ func (s *server) tokenFromCode(w http.ResponseWriter, r *http.Request, c store.O
 		writeTokenError(w, tokenError{http.StatusBadRequest, "invalid_target", "resource does not match the authorization request"})
 		return
 	}
-	s.issue(w, r, c, &u, strings.Fields(code.Scope), "", code.Nonce, code.AuthTime, code.Resource)
+	s.issue(w, r, c, &u, strings.Fields(code.Scope), "", code.Nonce, code.AuthTime, code.Resource, 0)
 }
 
 func (s *server) tokenFromRefresh(w http.ResponseWriter, r *http.Request, c store.OAuthClient) {
 	invalid := func(desc string) { writeTokenError(w, tokenError{http.StatusBadRequest, "invalid_grant", desc}) }
-	t, err := s.Store.UseRefreshToken(r.Context(), auth.HashToken(r.PostForm.Get("refresh_token")))
+	t, err := s.Store.UseRefreshToken(r.Context(), auth.HashToken(r.PostForm.Get("refresh_token")), c.ClientID)
 	switch {
 	case errors.Is(err, store.ErrTokenReused):
 		s.Log.Warn("an OAuth refresh token was used twice; its family is revoked", "client", c.ClientID, "user", t.UserID)
@@ -715,13 +744,24 @@ func (s *server) tokenFromRefresh(w http.ResponseWriter, r *http.Request, c stor
 		s.fail(w, err)
 		return
 	}
-	if t.ClientID != c.ClientID {
-		invalid("the refresh token belongs to another client")
-		return
-	}
 	u, err := s.Store.UserByID(r.Context(), t.UserID)
 	if err != nil || u.Disabled {
 		invalid("the user can no longer sign in")
+		return
+	}
+	// Refresh tokens stay on the node that issued them, so what revokes
+	// them elsewhere in a cluster is checked here, from shared data: the
+	// user's consent, a password change, and the MCP permission.
+	if s.Store.Consent(r.Context(), u.ID, c.ClientID) == nil {
+		invalid("the user withdrew the consent for this application")
+		return
+	}
+	if t.IssuedAt < u.TokensRevokedAt {
+		invalid("the user's sign-ins were revoked (password changed); sign in again")
+		return
+	}
+	if t.Resource != "" && !roleScopes(u)[ScopeMCP] {
+		invalid("the user may no longer use the MCP service")
 		return
 	}
 	scopes := t.Scopes
@@ -746,7 +786,7 @@ func (s *server) tokenFromRefresh(w http.ResponseWriter, r *http.Request, c stor
 		invalid("the MCP service this token was for is no longer published")
 		return
 	}
-	s.issue(w, r, c, &u, scopes, t.Family, "", 0, t.Resource)
+	s.issue(w, r, c, &u, scopes, t.Family, "", 0, t.Resource, t.IssuedAt)
 }
 
 func (s *server) tokenForClient(w http.ResponseWriter, r *http.Request, c store.OAuthClient) {
@@ -782,11 +822,14 @@ func (s *server) tokenForClient(w http.ResponseWriter, r *http.Request, c store.
 		}
 		resource = s.mcpResource(r.Context())
 	}
-	s.issue(w, r, c, nil, scopes, "", "", 0, resource)
+	s.issue(w, r, c, nil, scopes, "", "", 0, resource, 0)
 }
 
+// maxDynamicClients caps the clients that registered themselves.
+const maxDynamicClients = 1000
+
 // MCPScopes are what clients that register through the MCP address may get.
-var MCPScopes = []string{ScopeAnalyticsRead, ScopeHostsRead, ScopeHostsWrite, ScopeMCP, ScopeOfflineAccess}
+var MCPScopes = []string{ScopeAnalyticsRead, ScopeCertsRead, ScopeHostsRead, ScopeHostsWrite, ScopeMCP, ScopeOfflineAccess}
 
 // register is RFC 7591 dynamic client registration, open only while the
 // MCP service is published: MCP clients register themselves with just the
@@ -804,7 +847,7 @@ func (s *server) register(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusNotFound, "invalid_request", "client registration is only open while the MCP service is published")
 		return
 	}
-	ip := "register:" + clientIP(r)
+	ip := "register:" + limitKey(clientIP(r))
 	if !s.ipLimit.Allowed(ip, s.Now()) {
 		fail(http.StatusTooManyRequests, "invalid_request", auth.ErrRateLimited.Error())
 		return
@@ -812,6 +855,10 @@ func (s *server) register(w http.ResponseWriter, r *http.Request) {
 	// Every registration counts against the address, so a flood of
 	// registrations is cut off like a flood of wrong passwords.
 	s.ipLimit.Fail(ip, s.Now())
+	if n, err := s.Store.CountDynamicClients(r.Context()); err != nil || n >= maxDynamicClients {
+		fail(http.StatusServiceUnavailable, "temporarily_unavailable", "too many clients registered themselves; unused ones are removed after a day")
+		return
+	}
 	var in struct {
 		RedirectURIs            []string `json:"redirect_uris"`
 		ClientName              string   `json:"client_name"`

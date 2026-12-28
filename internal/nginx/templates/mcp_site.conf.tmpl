@@ -10,6 +10,9 @@ limit_req_zone $binary_remote_addr zone=ngmym_mcp_auth:10m rate={{.AuthRate}}r/m
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header Connection "";
+{{- if .P.Key}}
+        proxy_set_header X-Ngmym-Key "{{.P.Key}}";
+{{- end}}
 {{- end}}
 {{- define "mcpservice"}}
         proxy_pass http://unix:{{.Socket}};
@@ -18,6 +21,9 @@ limit_req_zone $binary_remote_addr zone=ngmym_mcp_auth:10m rate={{.AuthRate}}r/m
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header Connection "";
+{{- if .P.Key}}
+        proxy_set_header X-Ngmym-Key "{{.P.Key}}";
+{{- end}}
 {{- end}}
 server {
     listen {{.Site.Port}} ssl{{if not .P.HTTP2Directive}} http2{{end}};
@@ -51,7 +57,7 @@ server {
     add_header X-Robots-Tag "noindex, nofollow" always;
     if ($request_method !~ ^(GET|HEAD|POST|DELETE|OPTIONS)$) { return 405; }
     set $ngmym_block "";
-    if ($ngmym_banned) { set $ngmym_block banned; return 403; }
+    if ($ngmym_banned = "*") { set $ngmym_block banned; return 403; }
     if ($ngmym_probe) { set $ngmym_block probe; return 444; }
     # MCP clients are bots by nature (some call themselves AI agents), so
     # only scanners and requests without a User-Agent are refused.
@@ -77,15 +83,24 @@ server {
     location ~ ^/(\.well-known/(openid-configuration|oauth-authorization-server)(/.*)?|oauth/(authorize|jwks|userinfo|revoke))$ {
 {{- template "mcpadmin" .}}
     }
-    location ~ ^/(oauth/(token|register)|api/v1/auth/login)$ {
+    location ~ ^/oauth/(token|register)$ {
         limit_req zone=ngmym_mcp_auth burst={{.AuthBurst}} nodelay;
 {{- template "mcpadmin" .}}
+    }
+    location = /api/v1/auth/login {
+{{- if .Site.NoPasswordLogin}}
+        default_type application/json;
+        return 403 '{"error":"signing in with a password is turned off at this address; use single sign-on"}';
+{{- else}}
+        limit_req zone=ngmym_mcp_auth burst={{.AuthBurst}} nodelay;
+{{- template "mcpadmin" .}}
+{{- end}}
     }
     location ^~ /auth/oidc/ {
         limit_req zone=ngmym_mcp_auth burst={{.AuthBurst}} nodelay;
 {{- template "mcpadmin" .}}
     }
-    location ~ ^/api/v1/(auth/(me|logout|providers/public)|oauth/authorize)$ {
+    location ~ ^/api/v1/(auth/(me|logout|providers/public|signin-error)|oauth/authorize)$ {
 {{- template "mcpadmin" .}}
     }
     # The pages for signing in and consenting.

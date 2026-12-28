@@ -5,7 +5,7 @@
 # is ever cut off on its way to ngmym, only one of them is shortened and ngmym
 # recovers the rest.
 log_format ngmym_json escape=json
-  '{"t":$msec,"h":"$ngmym_host_id","host":"$host","ip":"$remote_addr",'
+  '{{"{"}}{{if .Key}}"k":"{{.Key}}",{{end}}"t":$msec,"h":"$ngmym_host_id","host":"$host","ip":"$remote_addr",'
   '"m":"$request_method","p":"$server_protocol","sch":"$scheme",'
   '"s":$status,"bs":$bytes_sent,"bbs":$body_bytes_sent,"rl":$request_length,'
   '"rt":$request_time,"ut":"$upstream_response_time","us":"$upstream_status",'

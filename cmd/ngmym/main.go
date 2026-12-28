@@ -674,6 +674,7 @@ func runMCP(ctx context.Context, args []string) error {
 		return usageError(use)
 	}
 	opt.Version = version
+	opt.Key = os.Getenv(mcpsvc.KeyEnv)
 	opt.Log = slog.New(slog.NewTextHandler(os.Stderr, nil))
 	return mcpsvc.Serve(ctx, opt)
 }

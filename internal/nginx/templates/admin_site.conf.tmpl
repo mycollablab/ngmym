@@ -7,6 +7,9 @@
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header Connection "";
+{{- if .P.Key}}
+        proxy_set_header X-Ngmym-Key "{{.P.Key}}";
+{{- end}}
 {{- end}}
 server {
     listen {{.Site.Port}} ssl{{if not .P.HTTP2Directive}} http2{{end}}{{if .P.AdminDefaultServer}} default_server{{end}};

@@ -72,7 +72,7 @@ type Manager struct {
 	countries map[string]bool // countries some host's rule names
 	crawlers  crawlerState
 	geo       countryState
-	bans      map[netip.Addr]Ban
+	bans      map[banKey]Ban
 	counts    map[countKey]*counter
 	dirty     bool // bans changed since the list was written
 
@@ -101,7 +101,7 @@ func New(opt Options) *Manager {
 	if opt.ReloadGap <= 0 {
 		opt.ReloadGap = 10 * time.Second
 	}
-	m := &Manager{opt: opt, log: opt.Log, bans: map[netip.Addr]Ban{}, counts: map[countKey]*counter{},
+	m := &Manager{opt: opt, log: opt.Log, bans: map[banKey]Ban{}, counts: map[countKey]*counter{},
 		reload: make(chan struct{}, 1), kickCrawl: make(chan struct{}, 1)}
 	empty := map[uint32]hostRule{}
 	m.hosts.Store(&empty)
@@ -272,8 +272,11 @@ func (m *Manager) loadState() {
 	}
 	now := m.opt.Now()
 	for _, ban := range st.Bans {
-		if a, err := netip.ParseAddr(ban.Addr); err == nil && ban.Until.After(now) {
-			m.bans[a] = ban
+		// Bans saved by older versions name a single address; they keep the
+		// host that banned it (manual bans have none: they apply everywhere).
+		if p, err := banPrefix(ban.Addr); err == nil && ban.Until.After(now) {
+			ban.Addr = prefixString(p)
+			m.bans[banKey{p, ban.HostID}] = ban
 		}
 	}
 	m.crawlers.nets = map[string][]netip.Prefix{}

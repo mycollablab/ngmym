@@ -1368,6 +1368,18 @@ func TestMCPSite(t *testing.T) {
 		t.Errorf("no User-Agent: %d", code)
 	}
 
+	// Only single sign-on: password sign-in is refused at this name.
+	e.st.SetMCPSite(ctx, store.MCPSite{Enabled: true, FQDN: "mcp.example.com", Port: e.p.HTTPSPort, CertificateID: &certID, NoPasswordLogin: true})
+	if res := e.apply(); !res.OK() {
+		t.Fatalf("apply: %+v", res)
+	}
+	if code, body := do("POST", "/api/v1/auth/login", claude); code != 403 || !strings.Contains(body, "single sign-on") {
+		t.Errorf("password sign-in with no_password_login: %d %q", code, body)
+	}
+	if code, body := do("GET", "/api/v1/auth/signin-error", claude); code != 200 || !strings.HasPrefix(body, "ngmym-ui") {
+		t.Errorf("sign-in messages at the MCP name: %d %q", code, body)
+	}
+
 	// An access list that no longer exists closes the site (except to this machine).
 	gone := int64(999)
 	e.st.SetMCPSite(ctx, store.MCPSite{Enabled: true, FQDN: "mcp.example.com", Port: e.p.HTTPSPort, CertificateID: &certID, AccessListID: &gone})

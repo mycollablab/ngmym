@@ -5,9 +5,10 @@
   import { auth, route } from '../lib/state.svelte';
 
   interface Info {
-    client: { client_id: string; name: string };
+    client: { client_id: string; name: string; unverified?: boolean };
     scopes: { name: string; label: string; granted: boolean }[];
     redirect_host: string;
+    redirect_uri?: string;
     remembered: boolean;
     mcp_denied?: boolean;
   }
@@ -53,7 +54,12 @@
           ("Use the MCP service").</div>
         <div class="row"><button disabled={busy} onclick={() => answer(false)}>Back to the application</button></div>
       {:else}
-      <p class="muted">Signed in as {auth.user?.email}. After you answer, you go back to <span class="mono">{info.redirect_host}</span>.</p>
+      {#if info.client.unverified}
+        <div class="notice warn">This application registered itself through the MCP address. Its name is whatever it chose, and no
+          administrator has checked it. Allow it only if you just connected an assistant yourself and the address below is the one you expect.</div>
+      {/if}
+      <p class="muted">Signed in as {auth.user?.email}. After you answer, you go back to <span class="mono strong">{info.redirect_host}</span>{#if info.redirect_uri && info.redirect_uri !== info.redirect_host}
+        <br /><span class="mono small">{info.redirect_uri}</span>{/if}</p>
       <ul>
         {#each info.scopes.filter((s) => s.granted) as s}<li>{s.label}</li>{/each}
       </ul>
@@ -78,4 +84,6 @@
   .app { color: var(--accent); }
   ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
   .row { display: flex; gap: 8px; }
+  .strong { font-weight: 650; color: var(--text); }
+  .small { font-size: 12px; word-break: break-all; }
 </style>

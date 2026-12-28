@@ -53,7 +53,7 @@ sudo ./ngmym install
 
 The first line downloads the right binary for the machine from the
 [latest release](https://github.com/mycollablab/ngmym/releases/latest) and
-checks its checksum. It installs nothing and needs no root; read
+checks its checksum and the signature of the checksums. It installs nothing and needs no root; read
 [get.sh](get.sh) first if you like. The second line is the installer: it
 checks the server, asks a few questions, shows every change it will make and
 waits for a yes. If nginx is missing it offers to install it. When it is
@@ -107,8 +107,19 @@ repository and installing the package: its installer moves the service to
 ### By hand
 
 To download by hand instead, take the file for your machine from the
-[releases page](https://github.com/mycollablab/ngmym/releases) and compare it
-with `SHA256SUMS`:
+[releases page](https://github.com/mycollablab/ngmym/releases) with
+`SHA256SUMS` and `SHA256SUMS.asc`, check the signature with the
+[project key](site/apt/ngmym.asc) (fingerprint
+`5167 47D0 E83B 8E45 F2DB 8EFC 567B 906C 6442 F80D`, the same that signs the
+apt repository) and compare the file with `SHA256SUMS`:
+
+```sh
+gpg --dearmor < ngmym.asc > ngmym.gpg
+gpgv --keyring ./ngmym.gpg SHA256SUMS.asc SHA256SUMS && sha256sum -c --ignore-missing SHA256SUMS
+```
+
+Releases before v0.1.12 are not signed.
+
 
 | | x86-64 | arm64 |
 |---|---|---|
@@ -181,8 +192,8 @@ sets up. To build from source, see [Building](#building).
   through apt, together with nginx).
 - **Single sign-on** through any OpenID Connect provider, and ngmym as an
   OAuth 2.0 / OpenID Connect provider for other applications.
-- **MCP service** for AI assistants: proxy hosts and analytics as two tools,
-  with OAuth sign-in at its own address.
+- **MCP service** for AI assistants: proxy hosts and analytics as three small
+  tools, with OAuth sign-in at its own address.
 
 ## Requirements
 
@@ -486,8 +497,10 @@ rule is off until turned on, and nginx enforces all of them:
   Leave this off for a WordPress or PHP site that really has them.
 - **Automatic bans** for addresses that probe, or collect many "not found"
   or "too many requests" answers. Trusted proxies, verified crawlers and the
-  server itself are never banned. Needs analytics; each node of a cluster
-  bans on its own.
+  server itself are never banned. An automatic ban applies to the host whose
+  rules made it; a ban by hand applies everywhere (also the admin interface
+  and the MCP service). IPv6 addresses are banned by their /64. Needs
+  analytics; each node of a cluster bans on its own.
 - **Country rules:** let only some countries in, or keep some out, from the
   visitor analytics' IP database. Without a database the rule lets everyone
   in; private networks and certificate checks always pass.
@@ -519,8 +532,10 @@ never taken over by its email address). Password sign-in keeps working.
 - A user's application (a web, mobile or desktop app) uses the authorization
   code flow with PKCE (required). The user signs in to ngmym and allows the
   scopes on a consent screen; the application gets at most what that user's
-  roles allow. With `offline_access` it gets a refresh token (30 days,
-  replaced on every use; a reused one ends the whole chain).
+  roles allow. With `offline_access`, if the application was allowed that
+  scope, it gets a refresh token (30 days, replaced on every use; a reused
+  one ends the whole chain). In a cluster a refresh token works on the node
+  that issued it.
 - A machine (a backup job, a monitoring system) uses the client credentials
   flow with a secret and gets exactly the scopes the administrator gave it.
 - ngmym is also an OpenID Connect provider (`openid`, `profile`, `email`), so
@@ -539,9 +554,14 @@ of its own that points at this server (such as `mcp.example.com`), a
 certificate for that name, and who may reach it. Clients then connect to
 `https://mcp.example.com/mcp`.
 
-- Two tools, kept small for the model's context: **config** lists, reads,
-  creates and changes proxy hosts and turns them on or off (it never deletes
-  one), and **analytics** queries traffic data through GraphQL. Field notes
+- Three tools, kept small for the model's context: **config** lists and
+  reads proxy hosts, **config_write** creates and changes them and turns them
+  on or off (it never deletes one; it is marked destructive, so clients ask
+  before using it, and changing where a site's traffic goes needs
+  `confirm=true`), and **analytics** queries traffic data through GraphQL.
+  Analytics results are marked as untrusted data: paths, user agents and
+  referrers come from anyone on the internet and may try to instruct the
+  assistant. Field notes
   and the GraphQL guide are only sent when the model asks for them, and large
   results come back as download links (valid 10 minutes) instead of text.
 - Using it is a permission of its own: grant "Use the MCP service" (role
@@ -551,8 +571,13 @@ certificate for that name, and who may reach it. Clients then connect to
 - Sign-in is OAuth at the MCP address itself: the client registers itself
   (dynamic client registration), the person signs in with their ngmym account
   (or an identity provider) and allows it. The assistant can then do what the
-  person's roles allow, within the two tools: tokens issued for the MCP
-  address only reach proxy hosts and analytics, and never delete.
+  person's roles allow, within those tools: tokens issued for the MCP
+  address only reach proxy hosts, certificate and access list names and
+  analytics, never carry administrator rights, and never delete. The consent
+  screen says when an application registered itself; unused registrations
+  are removed after a day.
+- "Only single sign-on at this address" turns off password sign-in at the
+  MCP name, so only identity providers work there.
 - At the MCP name nginx only passes on the MCP endpoint, sign-in, consent and
   the OAuth endpoints; the rest of the admin interface answers "not found".
 - It runs as its own process (`ngmym mcp serve`), which ngmym starts,
@@ -760,13 +785,14 @@ and `POST /api/v1/proxy-hosts/{id}/purge-cache`.
   service cannot replace its own binary; it may start a helper as root
   through one sudo rule whose arguments are fixed. The helper accepts no
   address or file: it downloads from this project's GitHub releases over
-  HTTPS, compares the file with the release's `SHA256SUMS`, checks that it
-  runs and reports the expected version, and only then installs it. The
+  HTTPS, checks the signature of the release's `SHA256SUMS` with the
+  project key built into ngmym (with `gpgv`), compares the file with it,
+  checks that it runs and reports the expected version, and only then
+  installs it. It never installs an older release than the running one. The
   previous build is kept as `/usr/local/bin/ngmym.previous` and put back if
-  the installation fails. This trusts GitHub and this repository as much
-  as installing by hand does; the checksums come from the same release, so
-  they catch a damaged download, not a compromised repository. The server
-  contacts GitHub only when an administrator opens Settings or asks.
+  the installation fails. Someone who could replace release files would
+  still need the signing key. The server contacts GitHub only when an
+  administrator opens Settings or asks.
 - The admin interface answers private networks only, unless you decide
   otherwise: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 and fc00::/7, plus
   the server itself. nginx refuses every other address with 403 before
@@ -815,8 +841,29 @@ and `POST /api/v1/proxy-hosts/{id}/purge-cache`.
   never delete, even when used outside MCP; using it needs the mcp role.
   Analytics download links work without signing in for their 10 minutes:
   they are long and random, but treat them like the data they hold.
+- Tokens and OAuth applications cannot manage their user's tokens, linked
+  sign-in accounts, consents or password: that takes a signed-in browser.
+  A client only gets the scopes an administrator allowed it (refresh tokens
+  included), and a token limited to some domains never has administrator
+  rights. Changing a password ends the user's sessions and OAuth sign-ins;
+  an administrator resetting someone's password also revokes their API
+  tokens.
+- Users who are not administrators cannot point a proxy host, a location
+  or a stream at this machine (loopback) or at link-local addresses such as
+  the cloud metadata service; private networks are fine. ngmym's own local
+  port refuses requests a proxy host forwards to it.
+- ngmym's sockets (admin, bot challenge, MCP, access log) are open to
+  nginx's worker group, which other software such as PHP may share. nginx
+  proves itself with a key only it and ngmym can read (`nginx.key` in the
+  data directory, and the rendered configuration, which the worker group
+  cannot read); anything else on those sockets is refused or dropped.
 - The service log never keeps values of fields that look like secrets
   (tokens, passwords, keys).
+- Releases: `SHA256SUMS` is signed with the project key (fingerprint
+  `5167 47D0 E83B 8E45 F2DB 8EFC 567B 906C 6442 F80D`), which `get.sh` and
+  the browser upgrade check. Dependency updates wait a week after their
+  release before Dependabot proposes them, and only patch updates merge
+  without a person; GitHub Actions are pinned to commits.
 
 ## Known limits
 
